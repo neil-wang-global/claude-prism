@@ -31,8 +31,14 @@ def validate_manifest():
         check_file(manifest["options_ui"]["page"])
     if manifest.get("background", {}).get("service_worker"):
         check_file(manifest["background"]["service_worker"])
+    seen_js = set()
     for cs in manifest.get("content_scripts", []):
-        for item in cs.get("js", []) + cs.get("css", []):
+        for item in cs.get("js", []):
+            if item in seen_js:
+                raise ValueError(f"Duplicate content_script JS across worlds/entries: {item}")
+            seen_js.add(item)
+            check_file(item)
+        for item in cs.get("css", []):
             check_file(item)
     return manifest
 

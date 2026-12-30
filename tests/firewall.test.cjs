@@ -21,7 +21,6 @@ function loadFirewallWindow(onOrigFetch, onOrigXhrSend) {
   window.XMLHttpRequest.prototype.send = function (body) {
     if (onOrigXhrSend) onOrigXhrSend(body);
   };
-  window.eval(fs.readFileSync(path.join(ROOT, 'extension/core/cjk.js'), 'utf8'));
   window.eval(fs.readFileSync(path.join(ROOT, 'extension/core/firewall.js'), 'utf8'));
   return window;
 }
@@ -82,4 +81,15 @@ test('firewall skips GET requests and telemetry endpoints', async () => {
 
   assert.equal(captured.length, 2);
   assert.ok(captured[0].body.includes('测试遥测'));
+});
+
+test('manifest content_scripts do not duplicate any JS file across worlds', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'extension/manifest.json'), 'utf8'));
+  const seen = new Set();
+  for (const entry of manifest.content_scripts) {
+    for (const file of entry.js || []) {
+      assert.equal(seen.has(file), false, `duplicate JS file across content_scripts: ${file}`);
+      seen.add(file);
+    }
+  }
 });
