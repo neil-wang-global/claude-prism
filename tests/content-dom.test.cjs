@@ -64,10 +64,8 @@ function loadExtensionDom(html, mockHandler) {
     }
   };
 
-  for (const rel of ['extension/core/cjk.js', 'extension/sidebar.js', 'extension/content.js']) {
-    const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    window.eval(code);
-  }
+  const code = fs.readFileSync(path.join(ROOT, 'extension/content.js'), 'utf8');
+  window.eval(code);
 
   return { dom, window, document: window.document, storageData };
 }
@@ -386,4 +384,13 @@ test('ignores .sr-only accessibility nodes and prevents duplicate prose under co
   assert.equal(proseNodes.length, 1);
   assert.equal(proseNodes[0].textContent, '很高兴它有用。从 ID 映射开始。');
   assert.ok(!document.body.textContent.includes('克劳德回答'));
+});
+
+test('standalone content.js exposes full CJK API matching core/cjk.js without preloaded scripts', () => {
+  const coreCjk = require('../extension/core/cjk.js');
+  const { window } = loadExtensionDom('<body></body>', () => ({ ok: true }));
+  assert.ok(window.ClaudePrismCJK);
+  for (const key of Object.keys(coreCjk)) {
+    assert.equal(typeof window.ClaudePrismCJK[key], typeof coreCjk[key], `missing or mismatched CJK.${key}`);
+  }
 });

@@ -21,7 +21,7 @@ function loadFirewallWindow(onOrigFetch, onOrigXhrSend) {
   window.XMLHttpRequest.prototype.send = function (body) {
     if (onOrigXhrSend) onOrigXhrSend(body);
   };
-  window.eval(fs.readFileSync(path.join(ROOT, 'extension/core/firewall.js'), 'utf8'));
+  window.eval(fs.readFileSync(path.join(ROOT, 'extension/firewall.js'), 'utf8'));
   return window;
 }
 
