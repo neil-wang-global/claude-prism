@@ -748,11 +748,32 @@
     messageStates.delete(surface);
   }
 
+  function getSourceFingerprint(surface) {
+    if (!surface) return '';
+    if (!surface.querySelector || !surface.querySelector('[data-cp-owned]')) {
+      return (surface.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    const clone = surface.cloneNode(true);
+    clone.querySelectorAll('[data-cp-owned]').forEach(el => el.remove());
+    return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function isOnlyOwnedMutation(mutation) {
+    if (nodeElement(mutation.target)?.closest('[data-cp-owned]')) return true;
+    if (mutation.type === 'childList') {
+      const changed = [...mutation.addedNodes, ...mutation.removedNodes];
+      if (changed.length > 0 && changed.every(node => node.nodeType === 1 && node.hasAttribute && node.hasAttribute('data-cp-owned'))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async function translateSurface(surface, role, force = false) {
     if (!settings.enabled || !settings.outputEnabled || !surface.isConnected) return;
     if (!force && pendingMsgs.has(surface)) return;
     const prev = messageStates.get(surface);
-    const fingerprint = (surface.textContent || '').trim();
+    const fingerprint = getSourceFingerprint(surface);
     if (!fingerprint) return;
     if (!force && prev && prev.fingerprint === fingerprint && prev.done) return;
 
@@ -761,6 +782,7 @@
 
     pendingMsgs.add(surface);
     let failed = false;
+    let loadingDelayTimer = 0;
     try {
       let userOriginal = null;
       if (role === 'user') {
@@ -776,12 +798,21 @@
 
       let translatedList = [];
       if (toTranslate.length) {
-        setSurfaceLoading(surface, '正在翻译中文…', false);
+        if (force || loadingNodes.has(surface)) {
+          setSurfaceLoading(surface, '正在翻译中文…', false);
+        } else {
+          loadingDelayTimer = setTimeout(() => {
+            if (pendingMsgs.has(surface) && surface.isConnected) {
+              setSurfaceLoading(surface, '正在翻译中文…', false);
+            }
+          }, 80);
+        }
         const res = await sendMessage({
           type: 'CP_TRANSLATE_BATCH',
           direction: 'en:zh',
           texts: toTranslate.map(item => item.text)
         });
+        clearTimeout(loadingDelayTimer);
         if (!res?.ok || !Array.isArray(res.texts)) {
           failed = true;
           setSurfaceLoading(surface, '翻译失败，点击重试', true, () => void translateSurface(surface, role, true));
@@ -798,7 +829,7 @@
 
       const state = {
         mode: globalMode,
-        fingerprint: (surface.textContent || '').trim(),
+        fingerprint: getSourceFingerprint(surface),
         done: true,
         toolbar: null,
         pairs: []
@@ -855,6 +886,7 @@
       const hasPureBadge = role === 'user' && (Boolean(userOriginal) || CJK.verifyPureEnglish(state.fingerprint).ok);
       createMessageToolbar(surface, role, state, hasPureBadge);
     } finally {
+      clearTimeout(loadingDelayTimer);
       pendingMsgs.delete(surface);
       if (!failed) clearSurfaceLoading(surface);
     }
@@ -869,7 +901,7 @@
       return;
     }
     const existing = messageStates.get(surface);
-    const fingerprint = (surface.textContent || '').trim();
+    const fingerprint = getSourceFingerprint(surface);
     if (existing && existing.done && existing.fingerprint === fingerprint) return;
     clearTimeout(settleTimers.get(surface));
     settleTimers.set(surface, setTimeout(() => void translateSurface(surface, role), 120));
@@ -1041,7 +1073,7 @@
       });
     }
     const observer = new MutationObserver(mutations => {
-      if (mutations.every(m => nodeElement(m.target)?.closest('[data-cp-owned]'))) return;
+      if (mutations.every(isOnlyOwnedMutation)) return;
       clearTimeout(scanTimer);
       scanTimer = setTimeout(scanPage, 160);
     });

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Claude Prism · Claude 棱镜（中英双语桥）",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "底层交互 100% 原生纯英文（发送、划词引用 Reply、代码块复制、二次编辑），视觉阅读 100% 中文/双语即时切换。零中文标点残留硬门禁 + 7 大翻译引擎持久化配置。",
   "minimum_chrome_version": "120",
   "icons": {

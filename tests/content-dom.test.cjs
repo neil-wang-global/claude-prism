@@ -295,6 +295,35 @@ test('shows in-place spinner during message and composer translation and removes
   assert.equal(document.querySelector('.cp-composer-loading'), null);
 });
 
+test('does not re-translate or flash loading spinner on repeated scanPage sweeps after completion', async () => {
+  let batchCalls = 0;
+  const { window, document } = loadExtensionDom(`
+    <body>
+      <div class="standard-markdown"><p>Yes, I think it can work because it asks a real question.</p></div>
+    </body>
+  `, msg => {
+    if (msg.type === 'CP_TRANSLATE_BATCH') {
+      batchCalls++;
+      return { ok: true, texts: ['是的，我认为它可以，因为它提出了一个真实的问题。'] };
+    }
+    return { ok: true };
+  });
+
+  window.__claudePrismDebug.scanPage();
+  await new Promise(r => setTimeout(r, 220));
+  assert.equal(batchCalls, 1);
+  const firstProseNode = document.querySelector('[data-cp-owned="prose"]');
+  assert.ok(firstProseNode);
+
+  window.__claudePrismDebug.scanPage();
+  window.__claudePrismDebug.scanPage();
+  await new Promise(r => setTimeout(r, 260));
+
+  assert.equal(batchCalls, 1);
+  assert.equal(document.querySelector('.cp-msg-loading'), null);
+  assert.equal(document.querySelector('[data-cp-owned="prose"]'), firstProseNode);
+});
+
 test('recognizes .standard-markdown inside assistant wrapper with action bar SVGs', async () => {
   const { window, document } = loadExtensionDom(`
     <body>
