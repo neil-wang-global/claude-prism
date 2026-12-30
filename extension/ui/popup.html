@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Claude Prism · 设置</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body class="popup-mode">
+  <header class="cp-header">
+    <div class="cp-brand">
+      <img src="../icons/icon-48.png" alt="Claude Prism">
+      <div>
+        <h1>Claude Prism</h1>
+        <p>原生英文交互 · 中文双语展示</p>
+      </div>
+    </div>
+    <button id="openOptionsBtn" class="cp-link-btn" type="button">完整设置 ↗</button>
+  </header>
+
+  <section class="cp-card">
+    <div class="cp-row">
+      <label for="enabled">启用扩展（零中文发送门禁）</label>
+      <input id="enabled" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <span>默认阅读视图</span>
+      <div class="cp-seg" id="viewModeSeg">
+        <button type="button" data-mode="zh">中文</button>
+        <button type="button" data-mode="en">EN</button>
+        <button type="button" data-mode="bilingual">双语</button>
+      </div>
+    </div>
+    <div class="cp-row">
+      <label for="autoSend">回车直接一键译发</label>
+      <input id="autoSend" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <label for="sidebarEnabled">翻译侧栏会话标题</label>
+      <input id="sidebarEnabled" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <label for="fallbackToGoogle">主引擎异常时用 Google 兜底</label>
+      <input id="fallbackToGoogle" type="checkbox" checked>
+    </div>
+  </section>
+
+  <section class="cp-card">
+    <h2 class="cp-card-title">
+      <span>翻译引擎（独立持久化保存）</span>
+      <span id="keyStatusBadge" class="cp-key-badge" data-empty="true">免 Key 可用</span>
+    </h2>
+
+    <div class="cp-field">
+      <label for="providerSelect">选择渠道</label>
+      <select id="providerSelect" class="cp-select"></select>
+    </div>
+
+    <div id="llmConfigFields" hidden>
+      <div class="cp-field">
+        <label for="baseUrlInput">API Base URL</label>
+        <input id="baseUrlInput" class="cp-input" type="url" placeholder="https://api.deepseek.com/v1" spellcheck="false">
+      </div>
+
+      <div class="cp-field">
+        <label for="modelInput">模型名称</label>
+        <input id="modelInput" class="cp-input" type="text" placeholder="deepseek-chat" spellcheck="false">
+        <div id="modelChips" class="cp-model-chips"></div>
+      </div>
+
+      <div class="cp-field">
+        <label for="apiKeyInput">
+          <span>API Key（本机持久化，下次打开可查看）</span>
+          <a id="providerDocsLink" href="#" target="_blank" rel="noopener noreferrer" hidden>获取 ↗</a>
+        </label>
+        <div class="cp-key-group">
+          <input id="apiKeyInput" class="cp-input" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+          <button id="toggleKeyBtn" class="cp-icon-btn" type="button" title="显示或隐藏 API Key">👁</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cp-actions">
+      <button id="saveProbeBtn" class="cp-btn-primary" type="button">保存并测试连通性</button>
+      <button id="clearKeyBtn" class="cp-btn-danger" type="button" hidden>清除密钥</button>
+    </div>
+    <div id="probeStatus" class="cp-status-box" hidden></div>
+  </section>
+
+  <p class="cp-footer-note">划词 Reply 引用与代码块复制保持 100% 原生纯英文交互。</p>
+
+  <script src="../core/providers.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

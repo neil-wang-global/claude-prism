@@ -1,0 +1,934 @@
+(() => {
+  'use strict';
+
+  if (globalThis.__claudePrismLoaded) return;
+  globalThis.__claudePrismLoaded = true;
+
+  const CJK = globalThis.ClaudePrismCJK;
+  const SETTINGS_KEY = 'cpSettings';
+  const ASSISTANT_SEL = '[data-testid="assistant-message"], [data-message-author-role="assistant"], [data-message-role="assistant"], .font-claude-response, .font-claude-message';
+  const USER_SEL = '[data-testid="user-message"], [data-message-author-role="user"], [data-message-role="user"], .font-user-message';
+  const INTERACTIVE_SEL = 'pre, button, [role="button"], input, textarea, select, iframe, img, video, audio, svg, [data-testid*="tool"], [data-testid*="artifact"]';
+  const REPLY_BTN_RE = /\b(reply|quote)\b|回复|引用/i;
+  const SEND_BTN_SEL = 'button[data-testid="send-button"], button[data-testid="send-message-button"], button[aria-label*="send" i], [role="button"][aria-label*="send" i], button[aria-label*="save" i], button[aria-label*="submit" i], button[type="submit"], button[aria-label*="发送"], button[aria-label*="保存"]';
+  const EXCLUDE_BTN_RE = /stop|cancel|close|copy|edit|retry|regenerate|delete|thumb|like|dislike|停止|取消|关闭|复制|编辑|重试|删除/i;
+  const STOP_SEL = 'button[aria-label="Stop response"], button[aria-label="Stop generating"], button[aria-label="Stop"], button[aria-label="停止回复"], button[data-testid="stop-button"]';
+  const SIDEBAR_SEL = 'aside[aria-label="Sidebar"], nav[aria-label="Sidebar"], [data-testid="sidebar"], .dframe-sidebar';
+  const PROVIDER_LABELS = {
+    google: 'Google',
+    deepseek: 'DeepSeek',
+    openai: 'OpenAI',
+    gemini: 'Gemini',
+    siliconflow: 'SiliconFlow',
+    openrouter: 'OpenRouter',
+    custom: 'Custom'
+  };
+
+  // Fail-closed defaults before async storage hydration completes
+  const settings = {
+    enabled: true,
+    inputEnabled: true,
+    outputEnabled: true,
+    sidebarEnabled: true,
+    autoSend: true,
+    defaultViewMode: 'zh',
+    showFloatingPill: true,
+    activeProvider: 'google'
+  };
+
+  let globalMode = settings.defaultViewMode;
+  let inFlightSend = false;
+  let bypassSend = false;
+  let inComposition = false;
+  let toastTimer = 0;
+  let scanTimer = 0;
+  let pairCounter = 0;
+  let floatingPill = null;
+  let toastEl = null;
+
+  const editorDrafts = new WeakMap();
+  const messageStates = new WeakMap();
+  const prosePairs = new Map();
+  const pendingMsgs = new Set();
+  const settleTimers = new WeakMap();
+  const observedQuotes = new WeakSet();
+  const attachedEditRestore = new WeakSet();
+
+  function nodeElement(target) {
+    return target && target.nodeType === 3 ? target.parentElement : target;
+  }
+
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+    return el.getClientRects().length > 0;
+  }
+
+  function isExcludedMetaInput(el) {
+    if (!el) return true;
+    if (el.closest(SIDEBAR_SEL)) return true;
+    if (el.tagName === 'INPUT') {
+      const type = (el.getAttribute('type') || 'text').toLowerCase();
+      if (type !== 'text') return true;
+    }
+    const placeholder = el.getAttribute('placeholder') || '';
+    const aria = el.getAttribute('aria-label') || '';
+    if (/search|rename|filter|搜索|重命名/i.test(`${placeholder} ${aria}`)) return true;
+    return false;
+  }
+
+  function isPromptEditor(el) {
+    if (!el || isExcludedMetaInput(el)) return false;
+    if (el.closest('[data-cp-owned]')) return false;
+    if (el.matches('.ProseMirror[contenteditable]:not([contenteditable="false"]), [data-testid="chat-input"][contenteditable]:not([contenteditable="false"]), textarea[data-testid="chat-input"], [role="textbox"][contenteditable]:not([contenteditable="false"])')) {
+      return true;
+    }
+    if (el.matches('textarea, [contenteditable]:not([contenteditable="false"])')) {
+      if (el.closest(USER_SEL)) return true;
+      if (el.closest('[data-chat-input-container="true"], form, fieldset')) return true;
+    }
+    return false;
+  }
+
+  function findEditorFromEvent(event) {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+    for (const node of path) {
+      const el = nodeElement(node);
+      if (el && el.nodeType === 1 && isPromptEditor(el)) return el;
+    }
+    const targetEl = nodeElement(event.target);
+    if (!targetEl || !targetEl.closest) return null;
+    const candidate = targetEl.closest('.ProseMirror, [data-testid="chat-input"], [role="textbox"], textarea, [contenteditable]:not([contenteditable="false"])');
+    return candidate && isPromptEditor(candidate) ? candidate : null;
+  }
+
+  function readEditor(el) {
+    if (!el) return '';
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return String(el.value || '').replace(/\r\n/g, '\n');
+    const children = Array.from(el.childNodes);
+    if (!children.length) return String(el.textContent || '').replace(/\r\n/g, '\n');
+    const hasBlock = children.some(node => node.nodeType === 1 && /^(P|DIV|LI)$/.test(node.tagName));
+    if (hasBlock) {
+      return children.map(node => (node.nodeType === 3 ? node.textContent : node.textContent || '')).join('\n').replace(/\r\n/g, '\n');
+    }
+    return String(el.textContent || '').replace(/\r\n/g, '\n');
+  }
+
+  function writeEditor(el, text) {
+    el.focus();
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (descriptor && descriptor.set) descriptor.set.call(el, text);
+      else el.value = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return readEditor(el).trim() === text.trim();
+    }
+
+    const selectAll = () => {
+      const sel = globalThis.getSelection();
+      if (!sel) return;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
+
+    selectAll();
+    let ok = false;
+    try {
+      if (typeof document.execCommand === 'function') {
+        ok = document.execCommand('insertText', false, text);
+      }
+    } catch {
+      ok = false;
+    }
+    if (ok && readEditor(el).trim() === text.trim()) return true;
+
+    try {
+      selectAll();
+      if (typeof DataTransfer !== 'undefined' && typeof ClipboardEvent !== 'undefined') {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+        el.dispatchEvent(ev);
+        if (readEditor(el).trim() === text.trim()) return true;
+      }
+    } catch {
+    }
+
+    el.textContent = text;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return readEditor(el).trim() === text.trim();
+  }
+
+  function isSubmitButton(btn) {
+    if (!btn || btn.tagName === 'A' || btn.closest('[data-cp-owned]')) return false;
+    const meta = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('data-testid') || ''} ${btn.getAttribute('title') || ''} ${btn.textContent || ''}`.trim();
+    if (EXCLUDE_BTN_RE.test(meta)) return false;
+    if (btn.matches(SEND_BTN_SEL)) return true;
+    return /^(send|save|save\s*&\s*submit|update|submit|发送|保存|提交)$/i.test(meta);
+  }
+
+  function findSubmitButton(editor) {
+    const scope = editor.closest(USER_SEL) || editor.closest('[data-chat-input-container="true"], form, fieldset') || editor.parentElement;
+    if (!scope) return null;
+    const candidates = Array.from(scope.querySelectorAll('button, [role="button"]')).filter(isSubmitButton);
+    if (candidates.length) return candidates[0];
+    if (scope.parentElement) {
+      return Array.from(scope.parentElement.querySelectorAll('button, [role="button"]')).find(isSubmitButton) || null;
+    }
+    return null;
+  }
+
+  function findEditorForButton(btn) {
+    const scope = btn.closest(USER_SEL) || btn.closest('[data-chat-input-container="true"], form, fieldset') || btn.parentElement;
+    if (!scope) return null;
+    const editors = Array.from(scope.querySelectorAll('.ProseMirror, [data-testid="chat-input"], [role="textbox"], textarea, [contenteditable]:not([contenteditable="false"])'))
+      .filter(el => isPromptEditor(el));
+    if (editors.length) return editors[0];
+    if (scope.parentElement) {
+      return Array.from(scope.parentElement.querySelectorAll('.ProseMirror, [data-testid="chat-input"], [role="textbox"], textarea, [contenteditable]:not([contenteditable="false"])'))
+        .find(el => isPromptEditor(el)) || null;
+    }
+    return null;
+  }
+
+  function sendMessage(message) {
+    return new Promise(resolve => {
+      if (!globalThis.chrome?.runtime?.sendMessage) {
+        resolve({ ok: false, code: 'NO_RUNTIME', error: '扩展连接已断开，请刷新页面' });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage(message, response => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, code: 'RUNTIME_ERROR', error: '扩展已重载，请刷新页面' });
+            return;
+          }
+          resolve(response || { ok: false, code: 'EMPTY_RESPONSE', error: '后台未返回响应' });
+        });
+      } catch (error) {
+        resolve({ ok: false, code: 'SEND_ERROR', error: error?.message || '通信失败' });
+      }
+    });
+  }
+
+  function showToast(text, kind = 'info', duration = 2600) {
+    if (!document.body) return;
+    if (!toastEl || !toastEl.isConnected) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'cp-toast';
+      toastEl.setAttribute('data-cp-owned', 'toast');
+      toastEl.setAttribute('role', 'status');
+      toastEl.setAttribute('aria-live', 'polite');
+      document.body.appendChild(toastEl);
+    }
+    clearTimeout(toastTimer);
+    toastEl.textContent = text;
+    toastEl.dataset.kind = kind;
+    toastEl.hidden = false;
+    if (duration > 0) {
+      toastTimer = setTimeout(() => {
+        if (toastEl) toastEl.hidden = true;
+      }, duration);
+    }
+  }
+
+  function stopEvent(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  async function translateAndDispatch(editor, submitBtn) {
+    if (inFlightSend) {
+      showToast('正在翻译上一条消息，请稍候…', 'info', 1500);
+      return;
+    }
+    const original = readEditor(editor).trim();
+    if (!original || !CJK.needsInputTranslation(original)) return;
+
+    inFlightSend = true;
+    editor.setAttribute('data-cp-state', 'translating');
+    showToast('正在译为纯英文（零中文标点门禁）…', 'info', 0);
+
+    try {
+      const response = await sendMessage({ type: 'CP_TRANSLATE_INPUT', text: original });
+      if (!response?.ok || typeof response.text !== 'string' || !response.text.trim()) {
+        throw new Error(response?.error || '翻译失败，已阻止发送中文');
+      }
+      const english = CJK.sanitizeEnglishOutput(response.text);
+      const preCheck = CJK.verifyPureEnglish(english);
+      if (!preCheck.ok) {
+        throw new Error(`译文仍含中文或中文标点（${preCheck.offenders.join(' ')}），已物理阻断发送`);
+      }
+
+      await sendMessage({ type: 'CP_REMEMBER_ORIGINAL', english, original });
+
+      const wrote = writeEditor(editor, english);
+      if (!wrote) throw new Error('输入框回写失败，已阻止发送');
+
+      editorDrafts.set(editor, { original, english });
+
+      if (!settings.autoSend) {
+        editor.removeAttribute('data-cp-state');
+        editor.setAttribute('data-cp-draft', 'ready');
+        showToast(`已译为纯英文（${response.elapsedMs || 0}ms）· 按 Enter 发送，Esc 撤回中文`, 'success', 4500);
+        return;
+      }
+
+      // Final real-time DOM verification immediately before dispatching native click
+      const liveText = readEditor(editor);
+      const liveCheck = CJK.verifyPureEnglish(liveText);
+      if (!liveCheck.ok) {
+        writeEditor(editor, original);
+        editorDrafts.delete(editor);
+        throw new Error(`发送前实时复验拦截：检测到残留（${liveCheck.offenders.join(' ')}），已恢复中文原稿`);
+      }
+
+      editor.removeAttribute('data-cp-state');
+      editor.removeAttribute('data-cp-draft');
+      let btn = submitBtn || findSubmitButton(editor);
+      for (let i = 0; i < 20 && btn && (btn.disabled || btn.getAttribute('aria-disabled') === 'true'); i++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        btn = submitBtn || findSubmitButton(editor);
+      }
+
+      if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
+        editor.setAttribute('data-cp-draft', 'ready');
+        showToast('纯英文已就绪，请点击发送按钮提交（Esc 可撤回中文）', 'info', 4000);
+        return;
+      }
+
+      const finalCheck = CJK.verifyPureEnglish(readEditor(editor));
+      if (!finalCheck.ok) {
+        writeEditor(editor, original);
+        editorDrafts.delete(editor);
+        throw new Error(`发送前最终校验拦截：检测到中文或中文标点（${finalCheck.offenders.join(' ')}）`);
+      }
+
+      bypassSend = true;
+      try {
+        btn.click();
+      } finally {
+        bypassSend = false;
+      }
+      editorDrafts.delete(editor);
+      const suffix = response.fallbackUsed ? '（Google 兜底）' : '';
+      showToast(`✓ 纯英文已发送（${response.elapsedMs || 0}ms）${suffix}`, 'success', 2000);
+    } catch (error) {
+      editor.removeAttribute('data-cp-state');
+      editor.removeAttribute('data-cp-draft');
+      showToast(`⚠ ${error?.message || '翻译失败，已阻止发送'}`, 'error', 5500);
+    } finally {
+      inFlightSend = false;
+    }
+  }
+
+  function restoreDraft(editor) {
+    const draft = editorDrafts.get(editor);
+    if (!draft) return false;
+    writeEditor(editor, draft.original);
+    editorDrafts.delete(editor);
+    editor.removeAttribute('data-cp-draft');
+    editor.removeAttribute('data-cp-state');
+    showToast('已撤回为中文原稿', 'info', 1800);
+    return true;
+  }
+
+  function shouldInterceptSend(editor) {
+    if (!settings.enabled || !settings.inputEnabled || bypassSend) return false;
+    if (editor.getAttribute('data-cp-draft') === 'ready') {
+      const live = readEditor(editor);
+      const check = CJK.verifyPureEnglish(live);
+      if (check.ok) {
+        editor.removeAttribute('data-cp-draft');
+        editorDrafts.delete(editor);
+        return false;
+      }
+      return true;
+    }
+    return CJK.needsInputTranslation(readEditor(editor));
+  }
+
+  // ---- Reply quote selection remapping (100% pure English) ----
+  function isReplyButton(target) {
+    const el = nodeElement(target);
+    if (!el || !el.closest) return null;
+    const btn = el.closest('button, [role="button"]');
+    if (!btn || btn.closest('[data-cp-owned]')) return null;
+    const label = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('data-testid') || ''} ${btn.textContent || ''}`.trim();
+    return REPLY_BTN_RE.test(label) ? btn : null;
+  }
+
+  function findOwningProse(node) {
+    const el = nodeElement(node);
+    return el && el.closest ? el.closest('[data-cp-owned="prose"]') : null;
+  }
+
+  function rangeForEnglishNode(srcEl, selectedText, proseEl) {
+    const range = document.createRange();
+    const proseSentences = CJK.splitSentences(proseEl.textContent || '');
+    const srcSentences = CJK.splitSentences(srcEl.textContent || '');
+    const fullSelected = String(selectedText || '').trim();
+
+    if (fullSelected && proseSentences.length > 1 && srcSentences.length === proseSentences.length) {
+      const hitIdx = proseSentences.findIndex(sentence => sentence.includes(fullSelected) || fullSelected.includes(sentence));
+      if (hitIdx !== -1) {
+        const target = srcSentences[hitIdx];
+        const walker = document.createTreeWalker(srcEl, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const tNode = walker.currentNode;
+          const pos = (tNode.nodeValue || '').indexOf(target);
+          if (pos !== -1) {
+            range.setStart(tNode, pos);
+            range.setEnd(tNode, pos + target.length);
+            return range;
+          }
+        }
+      }
+    }
+
+    range.selectNodeContents(srcEl);
+    return range;
+  }
+
+  function remapSelectionToEnglish() {
+    const sel = globalThis.getSelection && globalThis.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false;
+    const selectedText = sel.toString();
+    const startProse = findOwningProse(sel.anchorNode);
+    const endProse = findOwningProse(sel.focusNode);
+    if (!startProse && !endProse && !CJK.needsInputTranslation(selectedText)) return false;
+
+    const firstProse = startProse || endProse;
+    const lastProse = endProse || startProse;
+    const startPair = firstProse && prosePairs.get(firstProse.getAttribute('data-cp-pair-id'));
+    const endPair = lastProse && prosePairs.get(lastProse.getAttribute('data-cp-pair-id'));
+    if (!startPair?.src?.isConnected) return false;
+
+    const revealList = [];
+    const reveal = node => {
+      if (!node || revealList.includes(node)) return;
+      node.setAttribute('data-cp-temp-reveal', '1');
+      revealList.push(node);
+    };
+
+    const nextRange = document.createRange();
+    if (startPair === endPair || !endPair?.src?.isConnected) {
+      reveal(startPair.src);
+      const mapped = rangeForEnglishNode(startPair.src, selectedText, startPair.prose);
+      nextRange.setStart(mapped.startContainer, mapped.startOffset);
+      nextRange.setEnd(mapped.endContainer, mapped.endOffset);
+    } else {
+      reveal(startPair.src);
+      reveal(endPair.src);
+      nextRange.setStartBefore(startPair.src.firstChild || startPair.src);
+      nextRange.setEndAfter(endPair.src.lastChild || endPair.src);
+    }
+
+    sel.removeAllRanges();
+    sel.addRange(nextRange);
+
+    const cleanup = () => {
+      revealList.forEach(node => node.removeAttribute('data-cp-temp-reveal'));
+    };
+    setTimeout(cleanup, 120);
+    return true;
+  }
+
+  // ---- Capture-phase listeners (registered synchronously at document_start) ----
+  globalThis.addEventListener('compositionstart', () => { inComposition = true; }, true);
+  globalThis.addEventListener('compositionend', () => { inComposition = false; }, true);
+
+  globalThis.addEventListener('pointerdown', event => {
+    if (isReplyButton(event.target)) {
+      remapSelectionToEnglish();
+      return;
+    }
+    const el = nodeElement(event.target);
+    const btn = el && el.closest && el.closest('button, [role="button"]');
+    if (!btn || !isSubmitButton(btn)) return;
+    const editor = findEditorForButton(btn);
+    if (editor && shouldInterceptSend(editor)) {
+      stopEvent(event);
+      void translateAndDispatch(editor, btn);
+    }
+  }, true);
+
+  globalThis.addEventListener('mousedown', event => {
+    if (isReplyButton(event.target)) {
+      remapSelectionToEnglish();
+    }
+  }, true);
+
+  globalThis.addEventListener('keydown', event => {
+    const editor = findEditorFromEvent(event);
+    if (!editor || !settings.enabled || !settings.inputEnabled) return;
+
+    if (event.key === 'Escape' && editor.getAttribute('data-cp-draft') === 'ready') {
+      stopEvent(event);
+      restoreDraft(editor);
+      return;
+    }
+
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || inComposition || event.keyCode === 229) {
+      return;
+    }
+    if (inFlightSend) {
+      stopEvent(event);
+      return;
+    }
+    if (shouldInterceptSend(editor)) {
+      stopEvent(event);
+      void translateAndDispatch(editor, null);
+    }
+  }, true);
+
+  globalThis.addEventListener('beforeinput', event => {
+    if (event.inputType !== 'insertParagraph') return;
+    const editor = findEditorFromEvent(event);
+    if (!editor || !shouldInterceptSend(editor)) return;
+    stopEvent(event);
+    void translateAndDispatch(editor, null);
+  }, true);
+
+  globalThis.addEventListener('click', event => {
+    const el = nodeElement(event.target);
+    const btn = el && el.closest && el.closest('button, [role="button"]');
+    if (!btn || !isSubmitButton(btn)) return;
+    const editor = findEditorForButton(btn);
+    if (!editor || !shouldInterceptSend(editor)) return;
+    stopEvent(event);
+    void translateAndDispatch(editor, btn);
+  }, true);
+
+  globalThis.addEventListener('submit', event => {
+    const form = event.target;
+    if (!form || !form.querySelector) return;
+    const editor = Array.from(form.querySelectorAll('.ProseMirror, [data-testid="chat-input"], [role="textbox"], textarea, [contenteditable]:not([contenteditable="false"])'))
+      .find(el => isPromptEditor(el));
+    if (!editor || !shouldInterceptSend(editor)) return;
+    stopEvent(event);
+    void translateAndDispatch(editor, null);
+  }, true);
+
+  // ---- Non-destructive twin prose rendering ----
+  function isStreaming(surface) {
+    if (surface.closest('[data-is-streaming="true"], [aria-busy="true"]')) return true;
+    if (surface.querySelector('[data-is-streaming="true"], [aria-busy="true"]')) return true;
+    const assistants = Array.from(document.querySelectorAll(ASSISTANT_SEL)).filter(el => !el.closest('[data-cp-owned]'));
+    if (assistants.length && assistants[assistants.length - 1] === surface) {
+      return Array.from(document.querySelectorAll(STOP_SEL)).some(isVisible);
+    }
+    return false;
+  }
+
+  function extractPureProseBlocks(surface) {
+    const candidates = Array.from(surface.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th'))
+      .filter(el => {
+        if (el.closest('[data-cp-owned], pre')) return false;
+        if (el.querySelector(INTERACTIVE_SEL)) return false;
+        const text = (el.textContent || '').trim();
+        return text.length > 0;
+      });
+
+    const topLevel = candidates.filter(el => !candidates.some(parent => parent !== el && parent.contains(el)));
+    if (topLevel.length) return topLevel;
+    if (!surface.querySelector(INTERACTIVE_SEL) && (surface.textContent || '').trim()) return [surface];
+    return [];
+  }
+
+  function extractInlineParts(block) {
+    const tokens = [];
+    const clone = block.cloneNode(true);
+    clone.querySelectorAll('code, a, kbd, samp').forEach(node => {
+      const id = tokens.push(node.cloneNode(true)) - 1;
+      node.replaceWith(`⟦CP${id}⟧`);
+    });
+    return { text: (clone.textContent || '').trim(), tokens };
+  }
+
+  function fillProseWithTokens(targetEl, translated, tokens) {
+    const parts = String(translated || '').split(/(⟦\s*CP\d+\s*⟧)/g);
+    targetEl.textContent = '';
+    for (const part of parts) {
+      const match = part.match(/^⟦\s*CP(\d+)\s*⟧$/);
+      if (match) {
+        const idx = Number(match[1]);
+        if (tokens[idx]) {
+          targetEl.appendChild(tokens[idx].cloneNode(true));
+          continue;
+        }
+      }
+      if (part) targetEl.appendChild(document.createTextNode(part));
+    }
+  }
+
+  function createMessageToolbar(surface, role, state, hasPureBadge) {
+    let toolbar = state.toolbar;
+    if (toolbar && toolbar.isConnected) {
+      updateToolbarState(toolbar, state.mode, hasPureBadge);
+      return toolbar;
+    }
+    toolbar = document.createElement('div');
+    toolbar.className = 'cp-msg-toolbar';
+    toolbar.setAttribute('data-cp-owned', 'toolbar');
+
+    if (role === 'user' && hasPureBadge) {
+      const badge = document.createElement('span');
+      badge.className = 'cp-badge-pure';
+      badge.textContent = '✓ 已发纯英文';
+      toolbar.appendChild(badge);
+    }
+
+    const seg = document.createElement('div');
+    seg.className = 'cp-segmented';
+    [
+      ['zh', '中'],
+      ['en', 'EN'],
+      ['bilingual', '双语']
+    ].forEach(([mode, label]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.mode = mode;
+      btn.textContent = label;
+      btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        state.mode = mode;
+        surface.setAttribute('data-cp-mode', mode);
+        updateToolbarState(toolbar, mode, hasPureBadge);
+      });
+      seg.appendChild(btn);
+    });
+    toolbar.appendChild(seg);
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'cp-retranslate-btn';
+    retryBtn.title = '重新翻译';
+    retryBtn.setAttribute('aria-label', '重新翻译');
+    retryBtn.textContent = '↻';
+    retryBtn.addEventListener('click', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      clearMessageTranslation(surface);
+      void translateSurface(surface, role, true);
+    });
+    toolbar.appendChild(retryBtn);
+
+    surface.insertBefore(toolbar, surface.firstChild);
+    state.toolbar = toolbar;
+    updateToolbarState(toolbar, state.mode, hasPureBadge);
+    return toolbar;
+  }
+
+  function updateToolbarState(toolbar, mode, hasPureBadge) {
+    toolbar.querySelectorAll('.cp-segmented button').forEach(btn => {
+      btn.dataset.active = String(btn.dataset.mode === mode);
+    });
+    const badge = toolbar.querySelector('.cp-badge-pure');
+    if (badge) badge.hidden = !hasPureBadge;
+  }
+
+  function clearMessageTranslation(surface) {
+    const state = messageStates.get(surface);
+    if (state?.pairs) {
+      state.pairs.forEach(({ pairId, src, prose }) => {
+        prosePairs.delete(pairId);
+        src.removeAttribute('data-cp-src');
+        src.removeAttribute('data-cp-temp-reveal');
+        prose.remove();
+      });
+      state.pairs = [];
+    }
+    surface.querySelectorAll('[data-cp-owned="toolbar"]').forEach(el => el.remove());
+    surface.removeAttribute('data-cp-mode');
+    messageStates.delete(surface);
+  }
+
+  async function translateSurface(surface, role, force = false) {
+    if (!settings.enabled || !settings.outputEnabled || !surface.isConnected) return;
+    if (!force && pendingMsgs.has(surface)) return;
+    const prev = messageStates.get(surface);
+    const fingerprint = (surface.textContent || '').trim();
+    if (!fingerprint) return;
+    if (!force && prev && prev.fingerprint === fingerprint && prev.done) return;
+
+    pendingMsgs.add(surface);
+    try {
+      const blocks = extractPureProseBlocks(surface);
+      if (!blocks.length) return;
+
+      let userOriginal = null;
+      if (role === 'user') {
+        const origRes = await sendMessage({ type: 'CP_GET_ORIGINAL', english: fingerprint });
+        if (origRes?.ok && origRes.original) userOriginal = origRes.original;
+      }
+
+      const items = blocks.map(block => {
+        const { text, tokens } = extractInlineParts(block);
+        return { block, text, tokens, needs: userOriginal ? true : CJK.needsOutputTranslation(text) };
+      });
+      const toTranslate = items.filter(item => item.needs && !userOriginal);
+
+      let translatedList = [];
+      if (toTranslate.length) {
+        const res = await sendMessage({
+          type: 'CP_TRANSLATE_BATCH',
+          direction: 'en:zh',
+          texts: toTranslate.map(item => item.text)
+        });
+        if (!res?.ok || !Array.isArray(res.texts)) return;
+        translatedList = res.texts;
+      } else if (!userOriginal) {
+        return;
+      }
+
+      if (!surface.isConnected || (role === 'assistant' && isStreaming(surface))) return;
+      clearMessageTranslation(surface);
+
+      const state = {
+        mode: globalMode,
+        fingerprint: (surface.textContent || '').trim(),
+        done: true,
+        toolbar: null,
+        pairs: []
+      };
+      messageStates.set(surface, state);
+
+      const userSentences = userOriginal ? CJK.splitSentences(userOriginal) : [];
+      let cursor = 0;
+
+      items.forEach((item, idx) => {
+        let zhText = '';
+        if (userOriginal) {
+          if (items.length === 1) zhText = userOriginal;
+          else if (userSentences.length === items.length) zhText = userSentences[idx];
+          else if (idx === 0) zhText = userOriginal;
+          else return;
+        } else {
+          if (!item.needs) return;
+          zhText = translatedList[cursor++];
+        }
+        if (typeof zhText !== 'string' || !zhText.trim()) return;
+
+        const pairId = `cp-${++pairCounter}`;
+        const src = item.block;
+        const prose = document.createElement(src.tagName === 'LI' ? 'span' : 'div');
+        prose.setAttribute('data-cp-owned', 'prose');
+        prose.setAttribute('data-cp-pair-id', pairId);
+        fillProseWithTokens(prose, zhText, item.tokens);
+
+        src.setAttribute('data-cp-src', '1');
+        src.after(prose);
+        prosePairs.set(pairId, { pairId, src, prose });
+        state.pairs.push({ pairId, src, prose });
+      });
+
+      if (!state.pairs.length) {
+        clearMessageTranslation(surface);
+        return;
+      }
+      surface.setAttribute('data-cp-mode', state.mode);
+      const hasPureBadge = role === 'user' && (Boolean(userOriginal) || CJK.verifyPureEnglish(state.fingerprint).ok);
+      createMessageToolbar(surface, role, state, hasPureBadge);
+    } finally {
+      pendingMsgs.delete(surface);
+    }
+  }
+
+  function scheduleSurface(surface, role) {
+    if (!settings.enabled || !settings.outputEnabled) return;
+    if (role === 'assistant' && isStreaming(surface)) {
+      clearTimeout(settleTimers.get(surface));
+      settleTimers.set(surface, setTimeout(() => scheduleSurface(surface, role), 300));
+      return;
+    }
+    const existing = messageStates.get(surface);
+    const fingerprint = (surface.textContent || '').trim();
+    if (existing && existing.done && existing.fingerprint === fingerprint) return;
+    clearTimeout(settleTimers.get(surface));
+    settleTimers.set(surface, setTimeout(() => void translateSurface(surface, role), 300));
+  }
+
+  // ---- Quote preview inside composer & Edit restore banner ----
+  async function scanQuotePreviews() {
+    if (!settings.enabled || !settings.outputEnabled) return;
+    const quotes = Array.from(document.querySelectorAll('[data-chat-input-container="true"] blockquote, form blockquote, [data-testid*="quote" i]'))
+      .filter(el => !el.closest('[data-cp-owned]') && !observedQuotes.has(el));
+    for (const quote of quotes) {
+      const text = (quote.textContent || '').trim();
+      if (!text || !CJK.needsOutputTranslation(text)) continue;
+      observedQuotes.add(quote);
+      const res = await sendMessage({ type: 'CP_TRANSLATE_BATCH', direction: 'en:zh', texts: [text] });
+      if (!res?.ok || !res.texts?.[0] || !quote.isConnected) continue;
+      const preview = document.createElement('div');
+      preview.setAttribute('data-cp-owned', 'quote-preview');
+      preview.textContent = `译文对照：${res.texts[0]}`;
+      quote.after(preview);
+    }
+  }
+
+  async function scanEditRestoreBanners() {
+    const editors = Array.from(document.querySelectorAll(`:is(${USER_SEL}) textarea, :is(${USER_SEL}) [contenteditable="true"]`))
+      .filter(el => !attachedEditRestore.has(el) && !el.closest('[data-cp-owned]'));
+    for (const editor of editors) {
+      const en = readEditor(editor).trim();
+      if (!en || CJK.hasHan(en)) continue;
+      attachedEditRestore.add(editor);
+      const res = await sendMessage({ type: 'CP_GET_ORIGINAL', english: en });
+      if (!res?.ok || !res.original || !editor.isConnected) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-cp-owned', 'edit-restore');
+      btn.textContent = '填入原中文修改';
+      btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        writeEditor(editor, res.original);
+      });
+      editor.before(btn);
+    }
+  }
+
+  function applyGlobalMode(mode) {
+    globalMode = mode;
+    document.querySelectorAll('[data-cp-mode]').forEach(surface => {
+      surface.setAttribute('data-cp-mode', mode);
+      const state = messageStates.get(surface);
+      if (state) {
+        state.mode = mode;
+        if (state.toolbar) updateToolbarState(state.toolbar, mode, Boolean(state.toolbar.querySelector('.cp-badge-pure')));
+      }
+    });
+    if (floatingPill) {
+      floatingPill.querySelectorAll('.cp-segmented button').forEach(btn => {
+        btn.dataset.active = String(btn.dataset.mode === mode);
+      });
+    }
+    globalThis.ClaudePrismSidebar?.applyMode(mode);
+  }
+
+  function ensureFloatingPill() {
+    if (!document.body) return;
+    if (!floatingPill || !floatingPill.isConnected) {
+      floatingPill = document.createElement('div');
+      floatingPill.className = 'cp-floating-pill';
+      floatingPill.setAttribute('data-cp-owned', 'pill');
+      floatingPill.innerHTML = `
+        <span class="cp-pill-brand">Prism</span>
+        <div class="cp-segmented">
+          <button type="button" data-mode="zh">中</button>
+          <button type="button" data-mode="en">EN</button>
+          <button type="button" data-mode="bilingual">双语</button>
+        </div>
+        <button type="button" class="cp-pill-gear" title="打开设置">⚙</button>
+      `;
+      floatingPill.querySelectorAll('.cp-segmented button').forEach(btn => {
+        btn.addEventListener('click', () => applyGlobalMode(btn.dataset.mode));
+      });
+      floatingPill.querySelector('.cp-pill-gear').addEventListener('click', () => {
+        void sendMessage({ type: 'CP_OPEN_OPTIONS' });
+      });
+      document.body.appendChild(floatingPill);
+    }
+    floatingPill.hidden = !settings.enabled || !settings.showFloatingPill;
+    floatingPill.querySelectorAll('.cp-segmented button').forEach(btn => {
+      btn.dataset.active = String(btn.dataset.mode === globalMode);
+    });
+    const gear = floatingPill.querySelector('.cp-pill-gear');
+    gear.title = `当前引擎：${PROVIDER_LABELS[settings.activeProvider] || settings.activeProvider}（点击打开设置）`;
+  }
+
+  function scanPage() {
+    if (!document.body) return;
+    ensureFloatingPill();
+    if (!settings.enabled) return;
+
+    const collect = selector => {
+      const all = Array.from(document.querySelectorAll(selector)).filter(el => !el.closest('[data-cp-owned]'));
+      return all.filter(el => !all.some(parent => parent !== el && parent.contains(el)));
+    };
+
+    if (settings.outputEnabled) {
+      collect(USER_SEL).forEach(surface => scheduleSurface(surface, 'user'));
+      collect(ASSISTANT_SEL).forEach(surface => scheduleSurface(surface, 'assistant'));
+      void scanQuotePreviews();
+    }
+    void scanEditRestoreBanners();
+
+    globalThis.ClaudePrismSidebar?.scan(
+      settings.sidebarEnabled && settings.outputEnabled,
+      globalMode,
+      async texts => {
+        const res = await sendMessage({ type: 'CP_TRANSLATE_BATCH', direction: 'en:zh', texts });
+        return res?.ok && Array.isArray(res.texts) ? res.texts : [];
+      }
+    );
+  }
+
+  function applySettings(raw) {
+    if (!raw || typeof raw !== 'object') return;
+    const prevMode = settings.defaultViewMode;
+    Object.assign(settings, raw);
+    if (prevMode !== settings.defaultViewMode) applyGlobalMode(settings.defaultViewMode);
+    ensureFloatingPill();
+    if (!settings.enabled || !settings.outputEnabled) {
+      document.querySelectorAll('[data-cp-mode]').forEach(surface => clearMessageTranslation(surface));
+      globalThis.ClaudePrismSidebar?.restoreAll();
+    }
+  }
+
+  function boot() {
+    if (globalThis.chrome?.storage?.local) {
+      chrome.storage.local.get(SETTINGS_KEY, stored => {
+        if (stored?.[SETTINGS_KEY]) {
+          applySettings(stored[SETTINGS_KEY]);
+          globalMode = settings.defaultViewMode;
+        }
+        scanPage();
+      });
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && changes[SETTINGS_KEY]) {
+          applySettings(changes[SETTINGS_KEY].newValue);
+          scanPage();
+        }
+      });
+    }
+    const observer = new MutationObserver(mutations => {
+      if (mutations.every(m => nodeElement(m.target)?.closest('[data-cp-owned]'))) return;
+      clearTimeout(scanTimer);
+      scanTimer = setTimeout(scanPage, 160);
+    });
+    if (document.body) {
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['data-is-streaming', 'aria-busy']
+      });
+    }
+    scanPage();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
+
+  globalThis.__claudePrismDebug = {
+    scanPage,
+    applyGlobalMode,
+    remapSelectionToEnglish,
+    translateSurface,
+    translateAndDispatch,
+    shouldInterceptSend,
+    readEditor,
+    writeEditor,
+    getGlobalMode: () => globalMode
+  };
+})();

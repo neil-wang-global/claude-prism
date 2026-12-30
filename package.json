@@ -1,0 +1,23 @@
+{
+  "name": "claude-prism",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome MV3 extension for Claude.ai: native English interactions underneath, controllable Chinese/bilingual reading on top, strict zero-Chinese send gate, multi-provider persistent API settings.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test --test-force-exit tests/*.test.cjs",
+    "audit": "python3 scripts/audit_public.py",
+    "icons": "python3 scripts/generate_icons.py",
+    "package": "python3 scripts/package_extension.py"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/neil-wang-global/claude-prism.git"
+  }
+}

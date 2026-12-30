@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Claude Prism · 完整配置工作台</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body class="options-mode">
+  <header class="cp-header">
+    <div class="cp-brand">
+      <img src="../icons/icon-128.png" alt="Claude Prism">
+      <div>
+        <h1>Claude Prism · 完整配置工作台</h1>
+        <p>底层交互 100% 纯正英文 · 视觉阅读 100% 中文/双语可控</p>
+      </div>
+    </div>
+  </header>
+
+  <section class="cp-card">
+    <h2 class="cp-card-title">交互与视图偏好</h2>
+    <div class="cp-row">
+      <label for="enabled">启用 Claude Prism</label>
+      <input id="enabled" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <label for="inputEnabled">启用中文输入拦截与零中文标点硬门禁</label>
+      <input id="inputEnabled" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <label for="outputEnabled">自动翻译 Claude 回复与历史消息</label>
+      <input id="outputEnabled" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <label for="autoSend">回车直接一键译为纯英文并发送（关闭后先预览再按 Enter 发送，Esc 撤回）</label>
+      <input id="autoSend" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <label for="sidebarEnabled">翻译左侧历史会话标题</label>
+      <input id="sidebarEnabled" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <label for="showFloatingPill">显示页面右下角快捷切换胶囊</label>
+      <input id="showFloatingPill" type="checkbox" checked>
+    </div>
+    <div class="cp-row">
+      <span>全局默认阅读视图</span>
+      <div class="cp-seg" id="viewModeSeg">
+        <button type="button" data-mode="zh">中文替换</button>
+        <button type="button" data-mode="en">英文原版</button>
+        <button type="button" data-mode="bilingual">双语对照</button>
+      </div>
+    </div>
+    <div class="cp-row">
+      <label for="fallbackToGoogle">大模型异常或超时时自动用 Google 免费引擎兜底</label>
+      <input id="fallbackToGoogle" type="checkbox" checked>
+    </div>
+  </section>
+
+  <section class="cp-card">
+    <h2 class="cp-card-title">
+      <span>多引擎 API 配置中心（切换渠道保留各自密钥）</span>
+      <span id="keyStatusBadge" class="cp-key-badge" data-empty="true">免 Key 可用</span>
+    </h2>
+
+    <div class="cp-field">
+      <label for="providerSelect">当前激活引擎</label>
+      <select id="providerSelect" class="cp-select"></select>
+    </div>
+
+    <div id="llmConfigFields" hidden>
+      <div class="cp-field">
+        <label for="baseUrlInput">API Base URL</label>
+        <input id="baseUrlInput" class="cp-input" type="url" placeholder="https://api.deepseek.com/v1" spellcheck="false">
+      </div>
+      <div class="cp-field">
+        <label for="modelInput">模型名称</label>
+        <input id="modelInput" class="cp-input" type="text" placeholder="deepseek-chat" spellcheck="false">
+        <div id="modelChips" class="cp-model-chips"></div>
+      </div>
+      <div class="cp-field">
+        <label for="apiKeyInput">
+          <span>API Key（持久化保存在本机 chrome.storage.local，仅本扩展可读）</span>
+          <a id="providerDocsLink" href="#" target="_blank" rel="noopener noreferrer" hidden>前往获取 ↗</a>
+        </label>
+        <div class="cp-key-group">
+          <input id="apiKeyInput" class="cp-input" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+          <button id="toggleKeyBtn" class="cp-icon-btn" type="button" title="显示或隐藏 API Key">👁</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cp-actions">
+      <button id="saveProbeBtn" class="cp-btn-primary" type="button">保存并测试连通性</button>
+      <button id="clearKeyBtn" class="cp-btn-danger" type="button" hidden>清除当前渠道密钥</button>
+    </div>
+    <div id="probeStatus" class="cp-status-box" hidden></div>
+    <p class="cp-hint">测试将实测复杂句「你好，请检查 `config.json`（第 1、2 项）是否正常！」，验证延迟、代码保护与零中文标点门禁。</p>
+  </section>
+
+  <section class="cp-card">
+    <h2 class="cp-card-title">专有名词保护表（翻译时原样保留）</h2>
+    <div class="cp-field">
+      <textarea id="glossaryInput" class="cp-textarea" placeholder="每行一个词条，例如：&#10;Kubernetes&#10;PostgreSQL&#10;Claude Prism"></textarea>
+    </div>
+    <div class="cp-actions">
+      <button id="saveGlossaryBtn" class="cp-btn-secondary" type="button">保存保护词表</button>
+    </div>
+  </section>
+
+  <section class="cp-card">
+    <h2 class="cp-card-title">本机译文缓存（零失败毒化 · 仅缓存成功结果）</h2>
+    <div class="cp-row">
+      <span id="cacheStatsText">正在读取缓存统计…</span>
+      <button id="clearCacheBtn" class="cp-btn-danger" type="button">清空译文缓存</button>
+    </div>
+  </section>
+
+  <script src="../core/providers.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>
