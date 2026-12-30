@@ -6,7 +6,7 @@
 
   const CJK = globalThis.ClaudePrismCJK;
   const SETTINGS_KEY = 'cpSettings';
-  const ASSISTANT_SEL = '[data-testid="assistant-message"], [data-message-author-role="assistant"], [data-message-role="assistant"], .font-claude-response, .font-claude-message';
+  const ASSISTANT_SEL = '[data-testid="assistant-message"], [data-message-author-role="assistant"], [data-message-role="assistant"], .font-claude-response, .font-claude-message, [class*="font-claude-response"], .standard-markdown, .progressive-markdown';
   const USER_SEL = '[data-testid="user-message"], [data-message-author-role="user"], [data-message-role="user"], .font-user-message';
   const INTERACTIVE_SEL = 'pre, button, [role="button"], input, textarea, select, iframe, img, video, audio, svg, [data-testid*="tool"], [data-testid*="artifact"]';
   const REPLY_BTN_RE = /\b(reply|quote)\b|回复|引用/i;
@@ -51,6 +51,8 @@
   const prosePairs = new Map();
   const pendingMsgs = new Set();
   const settleTimers = new WeakMap();
+  const loadingNodes = new WeakMap();
+  const composerLoadingNodes = new WeakMap();
   const observedQuotes = new WeakSet();
   const attachedEditRestore = new WeakSet();
 
@@ -235,6 +237,81 @@
     }
   }
 
+  function setSurfaceLoading(surface, text, isError = false, onRetry = null) {
+    if (!surface || !surface.isConnected) return;
+    let node = loadingNodes.get(surface);
+    if (!node || !node.isConnected) {
+      node = document.createElement('div');
+      node.className = 'cp-msg-loading';
+      node.setAttribute('data-cp-owned', 'loading');
+      surface.after(node);
+      loadingNodes.set(surface, node);
+    }
+    node.dataset.kind = isError ? 'error' : 'loading';
+    node.textContent = '';
+    if (!isError) {
+      const spinner = document.createElement('span');
+      spinner.className = 'cp-spinner';
+      node.appendChild(spinner);
+    }
+    const label = document.createElement('span');
+    label.textContent = text;
+    node.appendChild(label);
+    node.onclick = isError && typeof onRetry === 'function'
+      ? ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onRetry();
+        }
+      : null;
+
+    const retryBtn = surface.querySelector('[data-cp-owned="toolbar"] .cp-retranslate-btn');
+    if (retryBtn) {
+      retryBtn.dataset.loading = String(!isError);
+    }
+  }
+
+  function clearSurfaceLoading(surface) {
+    const node = loadingNodes.get(surface);
+    if (node) {
+      node.remove();
+      loadingNodes.delete(surface);
+    }
+    const retryBtn = surface?.querySelector?.('[data-cp-owned="toolbar"] .cp-retranslate-btn');
+    if (retryBtn) delete retryBtn.dataset.loading;
+  }
+
+  function setComposerLoading(editor, visible, text = '正在译为纯英文…') {
+    const host = editor.closest('[data-chat-input-container="true"], fieldset, form') || editor.parentElement;
+    if (!host) return;
+    if (!visible) {
+      const existing = composerLoadingNodes.get(host);
+      if (existing) {
+        existing.remove();
+        composerLoadingNodes.delete(host);
+      }
+      return;
+    }
+    if (globalThis.getComputedStyle) {
+      const pos = globalThis.getComputedStyle(host).position;
+      if (!pos || pos === 'static') host.style.position = 'relative';
+    }
+    let badge = composerLoadingNodes.get(host);
+    if (!badge || !badge.isConnected) {
+      badge = document.createElement('div');
+      badge.className = 'cp-composer-loading';
+      badge.setAttribute('data-cp-owned', 'composer-loading');
+      host.appendChild(badge);
+      composerLoadingNodes.set(host, badge);
+    }
+    badge.textContent = '';
+    const spinner = document.createElement('span');
+    spinner.className = 'cp-spinner';
+    const label = document.createElement('span');
+    label.textContent = text;
+    badge.append(spinner, label);
+  }
+
   function stopEvent(event) {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -250,6 +327,7 @@
 
     inFlightSend = true;
     editor.setAttribute('data-cp-state', 'translating');
+    setComposerLoading(editor, true, '正在译为纯英文…');
     showToast('正在译为纯英文（零中文标点门禁）…', 'info', 0);
 
     try {
@@ -321,6 +399,7 @@
       editor.removeAttribute('data-cp-draft');
       showToast(`⚠ ${error?.message || '翻译失败，已阻止发送'}`, 'error', 5500);
     } finally {
+      setComposerLoading(editor, false);
       inFlightSend = false;
     }
   }
@@ -408,21 +487,32 @@
     if (!startPair?.src?.isConnected) return false;
 
     const revealList = [];
-    const reveal = node => {
-      if (!node || revealList.includes(node)) return;
-      node.setAttribute('data-cp-temp-reveal', '1');
-      revealList.push(node);
+    const reveal = (node, isLeaf = false) => {
+      if (!node || revealList.some(item => item.node === node)) return;
+      const attr = isLeaf ? 'data-cp-temp-leaf-reveal' : 'data-cp-temp-reveal';
+      node.setAttribute(attr, '1');
+      revealList.push({ node, attr });
     };
 
     const nextRange = document.createRange();
     if (startPair === endPair || !endPair?.src?.isConnected) {
-      reveal(startPair.src);
-      const mapped = rangeForEnglishNode(startPair.src, selectedText, startPair.prose);
-      nextRange.setStart(mapped.startContainer, mapped.startOffset);
-      nextRange.setEnd(mapped.endContainer, mapped.endOffset);
+      reveal(startPair.src, startPair.isLeaf);
+      if (startPair.isLeaf) {
+        const textNode = Array.from(startPair.src.childNodes).find(n => n.nodeType === 3 && n.nodeValue.trim());
+        if (textNode) {
+          nextRange.setStart(textNode, 0);
+          nextRange.setEnd(textNode, textNode.nodeValue.length);
+        } else {
+          nextRange.selectNodeContents(startPair.src);
+        }
+      } else {
+        const mapped = rangeForEnglishNode(startPair.src, selectedText, startPair.prose);
+        nextRange.setStart(mapped.startContainer, mapped.startOffset);
+        nextRange.setEnd(mapped.endContainer, mapped.endOffset);
+      }
     } else {
-      reveal(startPair.src);
-      reveal(endPair.src);
+      reveal(startPair.src, startPair.isLeaf);
+      reveal(endPair.src, endPair.isLeaf);
       nextRange.setStartBefore(startPair.src.firstChild || startPair.src);
       nextRange.setEndAfter(endPair.src.lastChild || endPair.src);
     }
@@ -431,7 +521,7 @@
     sel.addRange(nextRange);
 
     const cleanup = () => {
-      revealList.forEach(node => node.removeAttribute('data-cp-temp-reveal'));
+      revealList.forEach(({ node, attr }) => node.removeAttribute(attr));
     };
     setTimeout(cleanup, 120);
     return true;
@@ -578,7 +668,8 @@
     if (role === 'user' && hasPureBadge) {
       const badge = document.createElement('span');
       badge.className = 'cp-badge-pure';
-      badge.textContent = '✓ 已发纯英文';
+      badge.textContent = '✓ 纯英文';
+      badge.title = '已确认发送纯英文（零中文与零中文标点）';
       toolbar.appendChild(badge);
     }
 
@@ -633,6 +724,7 @@
   }
 
   function clearMessageTranslation(surface) {
+    clearSurfaceLoading(surface);
     const state = messageStates.get(surface);
     if (state?.pairs) {
       state.pairs.forEach(({ pairId, src, prose }) => {
@@ -645,6 +737,14 @@
     }
     surface.querySelectorAll('[data-cp-owned="toolbar"]').forEach(el => el.remove());
     surface.removeAttribute('data-cp-mode');
+    surface.removeAttribute('data-cp-leaf');
+    surface.removeAttribute('data-cp-role');
+    surface.removeAttribute('data-cp-temp-leaf-reveal');
+    if (surface.style) {
+      surface.style.removeProperty('--cp-leaf-fs');
+      surface.style.removeProperty('--cp-leaf-lh');
+      surface.style.removeProperty('--cp-leaf-color');
+    }
     messageStates.delete(surface);
   }
 
@@ -656,11 +756,12 @@
     if (!fingerprint) return;
     if (!force && prev && prev.fingerprint === fingerprint && prev.done) return;
 
-    pendingMsgs.add(surface);
-    try {
-      const blocks = extractPureProseBlocks(surface);
-      if (!blocks.length) return;
+    const blocks = extractPureProseBlocks(surface);
+    if (!blocks.length) return;
 
+    pendingMsgs.add(surface);
+    let failed = false;
+    try {
       let userOriginal = null;
       if (role === 'user') {
         const origRes = await sendMessage({ type: 'CP_GET_ORIGINAL', english: fingerprint });
@@ -675,14 +776,20 @@
 
       let translatedList = [];
       if (toTranslate.length) {
+        setSurfaceLoading(surface, '正在翻译中文…', false);
         const res = await sendMessage({
           type: 'CP_TRANSLATE_BATCH',
           direction: 'en:zh',
           texts: toTranslate.map(item => item.text)
         });
-        if (!res?.ok || !Array.isArray(res.texts)) return;
+        if (!res?.ok || !Array.isArray(res.texts)) {
+          failed = true;
+          setSurfaceLoading(surface, '翻译失败，点击重试', true, () => void translateSurface(surface, role, true));
+          return;
+        }
         translatedList = res.texts;
       } else if (!userOriginal) {
+        clearSurfaceLoading(surface);
         return;
       }
 
@@ -716,41 +823,56 @@
 
         const pairId = `cp-${++pairCounter}`;
         const src = item.block;
+        const isLeaf = src === surface;
         const prose = document.createElement(src.tagName === 'LI' ? 'span' : 'div');
         prose.setAttribute('data-cp-owned', 'prose');
         prose.setAttribute('data-cp-pair-id', pairId);
         fillProseWithTokens(prose, zhText, item.tokens);
 
-        src.setAttribute('data-cp-src', '1');
-        src.after(prose);
-        prosePairs.set(pairId, { pairId, src, prose });
-        state.pairs.push({ pairId, src, prose });
+        if (isLeaf) {
+          if (globalThis.getComputedStyle) {
+            const cs = globalThis.getComputedStyle(surface);
+            if (cs.fontSize) surface.style.setProperty('--cp-leaf-fs', cs.fontSize);
+            if (cs.lineHeight && cs.lineHeight !== 'normal') surface.style.setProperty('--cp-leaf-lh', cs.lineHeight);
+            if (cs.color) surface.style.setProperty('--cp-leaf-color', cs.color);
+          }
+          surface.setAttribute('data-cp-leaf', '1');
+          surface.appendChild(prose);
+        } else {
+          src.setAttribute('data-cp-src', '1');
+          src.after(prose);
+        }
+        prosePairs.set(pairId, { pairId, src, prose, isLeaf });
+        state.pairs.push({ pairId, src, prose, isLeaf });
       });
 
       if (!state.pairs.length) {
         clearMessageTranslation(surface);
         return;
       }
+      surface.setAttribute('data-cp-role', role);
       surface.setAttribute('data-cp-mode', state.mode);
       const hasPureBadge = role === 'user' && (Boolean(userOriginal) || CJK.verifyPureEnglish(state.fingerprint).ok);
       createMessageToolbar(surface, role, state, hasPureBadge);
     } finally {
       pendingMsgs.delete(surface);
+      if (!failed) clearSurfaceLoading(surface);
     }
   }
 
   function scheduleSurface(surface, role) {
     if (!settings.enabled || !settings.outputEnabled) return;
     if (role === 'assistant' && isStreaming(surface)) {
+      setSurfaceLoading(surface, '等待输出完成后翻译…', false);
       clearTimeout(settleTimers.get(surface));
-      settleTimers.set(surface, setTimeout(() => scheduleSurface(surface, role), 300));
+      settleTimers.set(surface, setTimeout(() => scheduleSurface(surface, role), 260));
       return;
     }
     const existing = messageStates.get(surface);
     const fingerprint = (surface.textContent || '').trim();
     if (existing && existing.done && existing.fingerprint === fingerprint) return;
     clearTimeout(settleTimers.get(surface));
-    settleTimers.set(surface, setTimeout(() => void translateSurface(surface, role), 300));
+    settleTimers.set(surface, setTimeout(() => void translateSurface(surface, role), 120));
   }
 
   // ---- Quote preview inside composer & Edit restore banner ----
@@ -762,12 +884,20 @@
       const text = (quote.textContent || '').trim();
       if (!text || !CJK.needsOutputTranslation(text)) continue;
       observedQuotes.add(quote);
-      const res = await sendMessage({ type: 'CP_TRANSLATE_BATCH', direction: 'en:zh', texts: [text] });
-      if (!res?.ok || !res.texts?.[0] || !quote.isConnected) continue;
       const preview = document.createElement('div');
       preview.setAttribute('data-cp-owned', 'quote-preview');
-      preview.textContent = `译文对照：${res.texts[0]}`;
+      preview.innerHTML = '<span class="cp-spinner"></span><span>正在翻译引用…</span>';
       quote.after(preview);
+      const res = await sendMessage({ type: 'CP_TRANSLATE_BATCH', direction: 'en:zh', texts: [text] });
+      if (!quote.isConnected) {
+        preview.remove();
+        continue;
+      }
+      if (!res?.ok || !res.texts?.[0]) {
+        preview.remove();
+        continue;
+      }
+      preview.textContent = `译文对照：${res.texts[0]}`;
     }
   }
 
@@ -847,14 +977,27 @@
     ensureFloatingPill();
     if (!settings.enabled) return;
 
-    const collect = selector => {
-      const all = Array.from(document.querySelectorAll(selector)).filter(el => !el.closest('[data-cp-owned]'));
+    const collectSurfaces = (selector, isAssistant) => {
+      const all = Array.from(document.querySelectorAll(selector)).filter(el => {
+        if (el.closest('[data-cp-owned], [data-chat-input-container="true"], form, fieldset, [data-testid*="tool"]')) return false;
+        if (el.closest(SIDEBAR_SEL)) return false;
+        if (isAssistant && el.closest(USER_SEL)) return false;
+        return true;
+      });
+      if (isAssistant) {
+        const refined = all.map(el => {
+          const inner = el.querySelector('.standard-markdown, .progressive-markdown, .font-claude-response');
+          return inner && !inner.closest('[data-cp-owned]') ? inner : el;
+        });
+        const unique = [...new Set(refined)];
+        return unique.filter(el => !unique.some(parent => parent !== el && parent.contains(el)));
+      }
       return all.filter(el => !all.some(parent => parent !== el && parent.contains(el)));
     };
 
     if (settings.outputEnabled) {
-      collect(USER_SEL).forEach(surface => scheduleSurface(surface, 'user'));
-      collect(ASSISTANT_SEL).forEach(surface => scheduleSurface(surface, 'assistant'));
+      collectSurfaces(USER_SEL, false).forEach(surface => scheduleSurface(surface, 'user'));
+      collectSurfaces(ASSISTANT_SEL, true).forEach(surface => scheduleSurface(surface, 'assistant'));
       void scanQuotePreviews();
     }
     void scanEditRestoreBanners();
@@ -902,8 +1045,8 @@
       clearTimeout(scanTimer);
       scanTimer = setTimeout(scanPage, 160);
     });
-    if (document.body) {
-      observer.observe(document.body, {
+    if (document.documentElement) {
+      observer.observe(document.documentElement, {
         childList: true,
         subtree: true,
         characterData: true,
@@ -911,6 +1054,7 @@
         attributeFilter: ['data-is-streaming', 'aria-busy']
       });
     }
+    setInterval(scanPage, 1500);
     scanPage();
   }
 

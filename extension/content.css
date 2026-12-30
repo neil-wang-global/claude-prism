@@ -1,5 +1,32 @@
 /* Claude Prism — Non-destructive English-under-the-hood, Chinese/Bilingual on top */
 
+@keyframes cp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.cp-spinner {
+  display: inline-block !important;
+  width: 12px !important;
+  height: 12px !important;
+  border-radius: 50% !important;
+  border: 1.8px solid currentColor !important;
+  border-right-color: transparent !important;
+  animation: cp-spin 0.68s linear infinite !important;
+  flex-shrink: 0 !important;
+  box-sizing: border-box !important;
+  vertical-align: middle !important;
+}
+
+.cp-sidebar-spinner {
+  width: 10px !important;
+  height: 10px !important;
+  border-width: 1.5px !important;
+  margin-right: 5px !important;
+  opacity: 0.72;
+}
+
 [data-cp-state="translating"] {
   outline: 1.5px solid rgba(245, 158, 11, 0.75) !important;
   outline-offset: 2px;
@@ -12,68 +39,161 @@
   border-radius: 10px;
 }
 
+/* Keep user bubble wide enough for single-row horizontal toolbar */
+[data-cp-role="user"] {
+  display: block !important;
+  min-width: min(216px, 68vw) !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+.cp-msg-toolbar,
+.cp-badge-pure,
+.cp-segmented,
+.cp-segmented button,
+.cp-retranslate-btn,
+.cp-msg-loading,
+.cp-composer-loading,
+.cp-translating-inline {
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+  overflow-wrap: normal !important;
+  writing-mode: horizontal-tb !important;
+  flex-shrink: 0 !important;
+  line-height: 1.2 !important;
+  box-sizing: border-box !important;
+}
+
 .cp-msg-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  margin: 0 0 6px;
-  padding: 0;
-  font: 500 11.5px/1 system-ui, -apple-system, "PingFang SC", sans-serif;
-  user-select: none;
-  pointer-events: auto;
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 6px !important;
+  width: 100% !important;
+  min-height: 22px !important;
+  margin: 0 0 6px 0 !important;
+  padding: 0 !important;
+  font: 500 11.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
+  color: #52525b !important;
+  user-select: none !important;
+  pointer-events: auto !important;
 }
 
 .cp-badge-pure {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: rgba(16, 185, 129, 0.14);
-  color: #047857;
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  margin-right: auto;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 3px !important;
+  height: 20px !important;
+  padding: 0 7px !important;
+  border-radius: 999px !important;
+  background: rgba(16, 185, 129, 0.14) !important;
+  color: #047857 !important;
+  border: 1px solid rgba(16, 185, 129, 0.35) !important;
+  font-size: 11px !important;
+  margin-right: auto !important;
 }
 
 .cp-segmented {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border-radius: 999px;
-  border: 1px solid rgba(128, 128, 128, 0.28);
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 2px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(128, 128, 128, 0.28) !important;
+  background: rgba(255, 255, 255, 0.92) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
 }
 
 .cp-segmented button,
 .cp-retranslate-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: #52525b;
-  font: 500 11.5px/1 system-ui, -apple-system, "PingFang SC", sans-serif;
-  padding: 4px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  appearance: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: #52525b !important;
+  font: 500 11.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
+  height: 20px !important;
+  padding: 0 7px !important;
+  border-radius: 999px !important;
+  cursor: pointer !important;
+  transition: background 120ms ease, color 120ms ease !important;
 }
 
 .cp-segmented button:hover,
 .cp-retranslate-btn:hover {
-  color: #18181b;
-  background: rgba(0, 0, 0, 0.06);
+  color: #18181b !important;
+  background: rgba(0, 0, 0, 0.06) !important;
 }
 
 .cp-segmented button[data-active="true"] {
-  background: #18181b;
-  color: #ffffff;
+  background: #18181b !important;
+  color: #ffffff !important;
 }
 
 .cp-retranslate-btn {
-  border: 1px solid rgba(128, 128, 128, 0.26);
-  background: rgba(255, 255, 255, 0.85);
-  padding: 4px 6px;
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  border: 1px solid rgba(128, 128, 128, 0.26) !important;
+  background: rgba(255, 255, 255, 0.9) !important;
+}
+
+.cp-retranslate-btn[data-loading="true"] {
+  animation: cp-spin 0.68s linear infinite !important;
+  cursor: wait !important;
+  opacity: 0.7 !important;
+}
+
+.cp-translating-inline {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  font-size: 11px !important;
+  color: #0284c7 !important;
+  margin-right: auto !important;
+}
+
+/* In-place loading capsules */
+.cp-msg-loading {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  margin: 6px 0 2px !important;
+  padding: 4px 10px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(56, 189, 248, 0.35) !important;
+  background: rgba(56, 189, 248, 0.09) !important;
+  color: #0369a1 !important;
+  font: 500 11.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
+  max-width: 100% !important;
+}
+
+.cp-msg-loading[data-kind="error"] {
+  border-color: rgba(239, 68, 68, 0.4) !important;
+  background: rgba(239, 68, 68, 0.1) !important;
+  color: #b91c1c !important;
+  cursor: pointer !important;
+}
+
+.cp-composer-loading {
+  position: absolute !important;
+  top: 8px !important;
+  right: 12px !important;
+  z-index: 20 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 4px 10px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(245, 158, 11, 0.45) !important;
+  background: rgba(254, 243, 199, 0.96) !important;
+  color: #92400e !important;
+  font: 500 11.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
+  pointer-events: none !important;
 }
 
 /* Mode visibility driven purely by CSS — zero DOM destruction */
@@ -87,12 +207,52 @@
 
 [data-cp-mode="bilingual"] [data-cp-owned="prose"] {
   display: block;
-  margin-top: 2px;
-  margin-bottom: 10px;
+  margin-top: 6px;
+  margin-bottom: 4px;
   padding: 6px 10px;
   border-left: 2.5px solid rgba(56, 189, 248, 0.55);
   background: rgba(56, 189, 248, 0.06);
   border-radius: 0 6px 6px 0;
+}
+
+/* Leaf message container (raw text node directly inside surface, no <p>) */
+[data-cp-leaf="1"][data-cp-mode="zh"]:not([data-cp-temp-leaf-reveal="1"]) {
+  font-size: 0 !important;
+  line-height: 0 !important;
+  color: transparent !important;
+}
+
+[data-cp-leaf="1"][data-cp-mode="zh"]:not([data-cp-temp-leaf-reveal="1"]) > :not([data-cp-owned]) {
+  display: none !important;
+}
+
+[data-cp-leaf="1"] > [data-cp-owned="prose"] {
+  font-size: var(--cp-leaf-fs, 15px) !important;
+  line-height: var(--cp-leaf-lh, 1.6) !important;
+  color: var(--cp-leaf-color, #18181b) !important;
+  white-space: pre-line;
+  display: block;
+}
+
+[data-cp-leaf="1"][data-cp-mode="en"] > [data-cp-owned="prose"] {
+  display: none !important;
+}
+
+[data-cp-leaf="1"][data-cp-mode="bilingual"] > [data-cp-owned="prose"] {
+  display: block !important;
+  margin-top: 6px;
+}
+
+[data-cp-leaf="1"][data-cp-temp-leaf-reveal="1"] {
+  position: fixed !important;
+  left: -9999px !important;
+  top: 0 !important;
+  opacity: 0 !important;
+  font-size: var(--cp-leaf-fs, 15px) !important;
+  line-height: var(--cp-leaf-lh, 1.6) !important;
+  color: var(--cp-leaf-color, #18181b) !important;
+  pointer-events: none !important;
+  user-select: text !important;
 }
 
 [data-cp-owned="prose"] {
@@ -117,10 +277,13 @@
 }
 
 [data-cp-owned="quote-preview"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-top: 4px;
   font: 400 12px/1.45 system-ui, -apple-system, "PingFang SC", sans-serif;
   color: #52525b;
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 [data-cp-owned="edit-restore"] {
@@ -157,6 +320,7 @@
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
   backdrop-filter: blur(10px);
   font: 500 12px/1 system-ui, -apple-system, "PingFang SC", sans-serif;
+  white-space: nowrap;
 }
 
 .cp-floating-pill[hidden] {
@@ -165,7 +329,7 @@
 
 .cp-pill-brand {
   font-weight: 700;
-  padding: 0 4px 0 4px;
+  padding: 0 4px;
   background: linear-gradient(90deg, #d97706, #db2777, #0284c7);
   -webkit-background-clip: text;
   background-clip: text;
@@ -193,6 +357,9 @@
   bottom: 62px;
   transform: translateX(-50%);
   z-index: 2147483645;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   max-width: min(520px, calc(100vw - 32px));
   padding: 8px 14px;
   border-radius: 999px;
@@ -225,34 +392,56 @@
 
 @media (prefers-color-scheme: dark) {
   .cp-badge-pure {
-    background: rgba(16, 185, 129, 0.18);
-    color: #6ee7b7;
-    border-color: rgba(52, 211, 153, 0.4);
+    background: rgba(16, 185, 129, 0.18) !important;
+    color: #6ee7b7 !important;
+    border-color: rgba(52, 211, 153, 0.4) !important;
   }
 
   .cp-segmented,
   .cp-retranslate-btn,
   .cp-floating-pill {
-    background: rgba(30, 30, 34, 0.92);
-    border-color: rgba(255, 255, 255, 0.14);
-    color: #e4e4e7;
+    background: rgba(30, 30, 34, 0.94) !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #e4e4e7 !important;
   }
 
   .cp-segmented button,
   .cp-retranslate-btn {
-    color: #a1a1aa;
+    color: #a1a1aa !important;
   }
 
   .cp-segmented button:hover,
   .cp-retranslate-btn:hover,
   .cp-pill-gear:hover {
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff !important;
+    background: rgba(255, 255, 255, 0.1) !important;
   }
 
   .cp-segmented button[data-active="true"] {
-    background: #f4f4f5;
-    color: #18181b;
+    background: #f4f4f5 !important;
+    color: #18181b !important;
+  }
+
+  .cp-msg-loading {
+    background: rgba(56, 189, 248, 0.16) !important;
+    border-color: rgba(56, 189, 248, 0.42) !important;
+    color: #7dd3fc !important;
+  }
+
+  .cp-msg-loading[data-kind="error"] {
+    background: rgba(239, 68, 68, 0.2) !important;
+    border-color: rgba(248, 113, 113, 0.45) !important;
+    color: #fca5a5 !important;
+  }
+
+  .cp-composer-loading {
+    background: rgba(120, 53, 15, 0.92) !important;
+    border-color: rgba(251, 191, 36, 0.48) !important;
+    color: #fde68a !important;
+  }
+
+  .cp-translating-inline {
+    color: #7dd3fc !important;
   }
 
   [data-cp-owned="quote-preview"] {

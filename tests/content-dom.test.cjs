@@ -227,3 +227,93 @@ test('inline edit message offers Chinese restore button and gates Save & submit'
 
   assert.equal(savedText, 'Updated English prompt!');
 });
+
+test('handles leaf user bubble inside surface with compact badge and mode switching', async () => {
+  const { window, document } = loadExtensionDom(`
+    <body>
+      <div data-testid="user-message">Hahahaha, hello!</div>
+    </body>
+  `, msg => {
+    if (msg.type === 'CP_GET_ORIGINAL') return { ok: true, original: '哈哈哈哈，你好！' };
+    return { ok: true, texts: [] };
+  });
+
+  const userEl = document.querySelector('[data-testid="user-message"]');
+  await window.__claudePrismDebug.translateSurface(userEl, 'user', true);
+
+  assert.equal(userEl.getAttribute('data-cp-leaf'), '1');
+  assert.equal(userEl.getAttribute('data-cp-role'), 'user');
+  assert.equal(userEl.getAttribute('data-cp-mode'), 'zh');
+  assert.ok(userEl.querySelector(':scope > [data-cp-owned="toolbar"]'));
+  assert.equal(userEl.querySelector('.cp-badge-pure').textContent, '✓ 纯英文');
+  const prose = userEl.querySelector(':scope > [data-cp-owned="prose"]');
+  assert.ok(prose);
+  assert.equal(prose.textContent, '哈哈哈哈，你好！');
+
+  userEl.querySelector('[data-mode="bilingual"]').click();
+  assert.equal(userEl.getAttribute('data-cp-mode'), 'bilingual');
+  userEl.querySelector('[data-mode="en"]').click();
+  assert.equal(userEl.getAttribute('data-cp-mode'), 'en');
+});
+
+test('shows in-place spinner during message and composer translation and removes it on completion', async () => {
+  let resolveBatch;
+  let resolveInput;
+  const { window, document } = loadExtensionDom(`
+    <body>
+      <div class="font-claude-response"><p>Hello, Neil! What are you up to today?</p></div>
+      <form data-chat-input-container="true">
+        <div class="ProseMirror" contenteditable="true" data-testid="chat-input">帮我看看这个问题！</div>
+        <button type="button" data-testid="send-button" aria-label="Send message">Send</button>
+      </form>
+    </body>
+  `, msg => {
+    if (msg.type === 'CP_TRANSLATE_BATCH') {
+      return new Promise(res => { resolveBatch = () => res({ ok: true, texts: ['你好，Neil！你今天在忙什么？'] }); });
+    }
+    if (msg.type === 'CP_TRANSLATE_INPUT') {
+      return new Promise(res => { resolveInput = () => res({ ok: true, text: 'Help me check this issue!', elapsedMs: 55 }); });
+    }
+    return { ok: true };
+  });
+
+  const msgEl = document.querySelector('.font-claude-response');
+  const msgPromise = window.__claudePrismDebug.translateSurface(msgEl, 'assistant', true);
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(document.querySelector('.cp-msg-loading .cp-spinner'));
+  resolveBatch();
+  await msgPromise;
+  assert.equal(document.querySelector('.cp-msg-loading'), null);
+  assert.equal(msgEl.querySelector('[data-cp-owned="prose"]').textContent, '你好，Neil！你今天在忙什么？');
+
+  const editor = document.querySelector('[data-testid="chat-input"]');
+  const sendPromise = window.__claudePrismDebug.translateAndDispatch(editor, null);
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(document.querySelector('.cp-composer-loading .cp-spinner'));
+  resolveInput();
+  await sendPromise;
+  assert.equal(document.querySelector('.cp-composer-loading'), null);
+});
+
+test('recognizes .standard-markdown inside assistant wrapper with action bar SVGs', async () => {
+  const { window, document } = loadExtensionDom(`
+    <body>
+      <div data-testid="assistant-message">
+        <div class="standard-markdown"><p>Hahaha, hello, Neil! You have arrived in a good mood.</p></div>
+        <div class="actions"><button type="button" aria-label="Copy"><svg></svg></button></div>
+      </div>
+    </body>
+  `, msg => {
+    if (msg.type === 'CP_TRANSLATE_BATCH') {
+      return { ok: true, texts: ['哈哈哈，你好，Neil！你看起来心情不错。'] };
+    }
+    return { ok: true };
+  });
+
+  window.__claudePrismDebug.scanPage();
+  await new Promise(r => setTimeout(r, 220));
+  const md = document.querySelector('.standard-markdown');
+  assert.equal(md.getAttribute('data-cp-mode'), 'zh');
+  assert.equal(md.querySelector('[data-cp-owned="prose"]').textContent, '哈哈哈，你好，Neil！你看起来心情不错。');
+  assert.ok(document.querySelector('button[aria-label="Copy"]'));
+});

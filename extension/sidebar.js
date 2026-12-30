@@ -93,6 +93,15 @@
     }
 
     busy = true;
+    const spinners = [];
+    pending.forEach(record => {
+      if (!record.link.isConnected) return;
+      const spinner = document.createElement('span');
+      spinner.className = 'cp-spinner cp-sidebar-spinner';
+      spinner.setAttribute('data-cp-owned', 'sidebar-spinner');
+      record.link.insertBefore(spinner, record.link.firstChild);
+      spinners.push(spinner);
+    });
     try {
       const translations = await translateFn(pending.map(item => item.source));
       pending.forEach((record, idx) => {
@@ -108,6 +117,7 @@
       });
     } catch {
     } finally {
+      spinners.forEach(spinner => spinner.remove());
       busy = false;
     }
   }
