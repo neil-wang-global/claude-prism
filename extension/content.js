@@ -493,6 +493,7 @@
   const pendingMsgs = new Set();
   const settleTimers = new WeakMap();
   const loadingNodes = new WeakMap();
+  const activeLoadings = new Map();
   const composerLoadingNodes = new WeakMap();
   const surfaceRunIds = new WeakMap();
   const observedQuotes = new WeakSet();
@@ -740,6 +741,8 @@
         }
       : null;
 
+    activeLoadings.set(node, { surface, isError });
+
     const retryBtn = surface.querySelector('[data-cp-owned="toolbar"] .cp-retranslate-btn');
     if (retryBtn) {
       retryBtn.dataset.loading = String(!isError);
@@ -749,11 +752,45 @@
   function clearSurfaceLoading(surface) {
     const node = loadingNodes.get(surface);
     if (node) {
+      activeLoadings.delete(node);
       node.remove();
       loadingNodes.delete(surface);
     }
     const retryBtn = surface?.querySelector?.('[data-cp-owned="toolbar"] .cp-retranslate-btn');
     if (retryBtn) delete retryBtn.dataset.loading;
+  }
+
+  function clearRelatedLoadings(surface) {
+    for (const [node, entry] of activeLoadings) {
+      const other = entry.surface;
+      if (!other || !other.isConnected || other === surface || other.contains(surface) || surface.contains(other)) {
+        clearSurfaceLoading(other);
+        if (node.isConnected) node.remove();
+        activeLoadings.delete(node);
+      }
+    }
+  }
+
+  function sweepOrphanLoadings() {
+    for (const [node, entry] of activeLoadings) {
+      if (entry.isError) continue;
+      const s = entry.surface;
+      if (!s || !s.isConnected || !node.isConnected) {
+        activeLoadings.delete(node);
+        node.remove();
+        continue;
+      }
+      const hasDoneSelfOrRelated = s.hasAttribute('data-cp-mode')
+        || Boolean(s.querySelector('[data-cp-mode]'))
+        || Boolean(s.closest('[data-cp-mode]'));
+      if (hasDoneSelfOrRelated) {
+        clearSurfaceLoading(s);
+        continue;
+      }
+      if (!isStreaming(s) && !pendingMsgs.has(s) && !settleTimers.has(s)) {
+        clearSurfaceLoading(s);
+      }
+    }
   }
 
   function setComposerLoading(editor, visible, text = '正在译为纯英文…') {
@@ -1301,15 +1338,27 @@
   }
 
   async function translateSurface(surface, role, force = false) {
-    if (!settings.enabled || !settings.outputEnabled || !surface.isConnected) return;
+    if (!settings.enabled || !settings.outputEnabled || !surface.isConnected) {
+      clearSurfaceLoading(surface);
+      return;
+    }
     if (!force && pendingMsgs.has(surface)) return;
     const prev = messageStates.get(surface);
     const fingerprint = getSourceFingerprint(surface);
-    if (!fingerprint) return;
-    if (!force && prev && prev.fingerprint === fingerprint && prev.done) return;
+    if (!fingerprint) {
+      clearSurfaceLoading(surface);
+      return;
+    }
+    if (!force && prev && prev.fingerprint === fingerprint && prev.done) {
+      clearSurfaceLoading(surface);
+      return;
+    }
 
     const blocks = extractPureProseBlocks(surface);
-    if (!blocks.length) return;
+    if (!blocks.length) {
+      clearSurfaceLoading(surface);
+      return;
+    }
 
     const runId = (surfaceRunIds.get(surface) || 0) + 1;
     surfaceRunIds.set(surface, runId);
@@ -1423,6 +1472,7 @@
       surface.setAttribute('data-cp-mode', state.mode);
       const hasPureBadge = role === 'user' && (Boolean(userOriginal) || CJK.verifyPureEnglish(state.fingerprint).ok);
       createMessageToolbar(surface, role, state, hasPureBadge);
+      clearRelatedLoadings(surface);
     } finally {
       clearTimeout(loadingDelayTimer);
       pendingMsgs.delete(surface);
@@ -1431,18 +1481,30 @@
   }
 
   function scheduleSurface(surface, role) {
-    if (!settings.enabled || !settings.outputEnabled) return;
+    if (!settings.enabled || !settings.outputEnabled) {
+      clearSurfaceLoading(surface);
+      return;
+    }
     if (role === 'assistant' && isStreaming(surface)) {
       setSurfaceLoading(surface, '等待输出完成后翻译…', false);
       clearTimeout(settleTimers.get(surface));
-      settleTimers.set(surface, setTimeout(() => scheduleSurface(surface, role), 260));
+      settleTimers.set(surface, setTimeout(() => {
+        settleTimers.delete(surface);
+        scheduleSurface(surface, role);
+      }, 260));
       return;
     }
     const existing = messageStates.get(surface);
     const fingerprint = getSourceFingerprint(surface);
-    if (existing && existing.done && existing.fingerprint === fingerprint) return;
+    if (existing && existing.done && existing.fingerprint === fingerprint) {
+      clearSurfaceLoading(surface);
+      return;
+    }
     clearTimeout(settleTimers.get(surface));
-    settleTimers.set(surface, setTimeout(() => void translateSurface(surface, role), 120));
+    settleTimers.set(surface, setTimeout(() => {
+      settleTimers.delete(surface);
+      void translateSurface(surface, role);
+    }, 120));
   }
 
   // ---- Quote preview inside composer & Edit restore banner ----
@@ -1570,6 +1632,7 @@
       collectAssistantSurfaces().forEach(surface => scheduleSurface(surface, 'assistant'));
       void scanQuotePreviews();
     }
+    sweepOrphanLoadings();
     void scanEditRestoreBanners();
 
     globalThis.ClaudePrismSidebar?.scan(

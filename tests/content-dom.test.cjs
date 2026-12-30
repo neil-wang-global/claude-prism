@@ -394,3 +394,35 @@ test('standalone content.js exposes full CJK API matching core/cjk.js without pr
     assert.equal(typeof window.ClaudePrismCJK[key], typeof coreCjk[key], `missing or mismatched CJK.${key}`);
   }
 });
+
+test('clears outer streaming spinner when inner .standard-markdown mounts and finishes translation', async () => {
+  const { window, document } = loadExtensionDom(`
+    <body>
+      <div id="outer" data-testid="assistant-message" data-is-streaming="true">
+        <p>Hi Neil!</p>
+        <div class="actions"><button type="button" aria-label="Copy"><svg></svg></button></div>
+      </div>
+      <button id="stop" type="button" aria-label="Stop response">Stop</button>
+    </body>
+  `, msg => {
+    if (msg.type === 'CP_TRANSLATE_BATCH') {
+      return { ok: true, texts: ['你好，尼尔！今天我能为您提供什么帮助？'] };
+    }
+    return { ok: true };
+  });
+
+  window.__claudePrismDebug.scanPage();
+  assert.ok(document.querySelector('.cp-msg-loading'));
+
+  const outer = document.getElementById('outer');
+  outer.removeAttribute('data-is-streaming');
+  document.getElementById('stop').hidden = true;
+  outer.innerHTML = '<div class="standard-markdown"><p>Hi Neil! How can I help you today?</p></div><div class="actions"><button type="button" aria-label="Copy"><svg></svg></button></div>';
+
+  window.__claudePrismDebug.scanPage();
+  await new Promise(r => setTimeout(r, 260));
+  window.__claudePrismDebug.scanPage();
+
+  assert.equal(document.querySelectorAll('.cp-msg-loading').length, 0);
+  assert.equal(document.querySelector('.standard-markdown').getAttribute('data-cp-mode'), 'zh');
+});
