@@ -39,12 +39,11 @@
   border-radius: 10px;
 }
 
-/* Keep user bubble wide enough for single-row horizontal toolbar */
+/* User bubble stays clean and naturally sized; toolbar sits neatly outside below it */
 [data-cp-role="user"] {
-  display: block !important;
-  min-width: min(216px, 68vw) !important;
-  max-width: 100% !important;
-  box-sizing: border-box !important;
+  display: block;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .cp-msg-toolbar,
@@ -69,40 +68,58 @@
   flex-direction: row !important;
   flex-wrap: wrap !important;
   align-items: center !important;
-  justify-content: flex-end !important;
-  gap: 6px !important;
+  gap: 5px !important;
   width: 100% !important;
   min-height: 22px !important;
-  margin: 0 0 6px 0 !important;
   padding: 0 !important;
-  font: 500 11.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
-  color: #52525b !important;
+  font: 500 11px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
+  color: #78716c !important;
+  opacity: 0.78 !important;
+  transition: opacity 150ms ease !important;
   user-select: none !important;
   pointer-events: auto !important;
+}
+
+.cp-msg-toolbar:hover,
+[data-cp-mode]:hover > .cp-msg-toolbar {
+  opacity: 1 !important;
+}
+
+.cp-msg-toolbar[data-cp-toolbar-role="assistant"] {
+  justify-content: flex-start !important;
+  margin: 0 0 6px 0 !important;
+}
+
+.cp-msg-toolbar[data-cp-toolbar-role="user"] {
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  justify-content: flex-end !important;
+  margin: 4px 0 2px 0 !important;
 }
 
 .cp-badge-pure {
   display: inline-flex !important;
   align-items: center !important;
   gap: 3px !important;
-  height: 20px !important;
+  height: 21px !important;
   padding: 0 7px !important;
-  border-radius: 999px !important;
-  background: rgba(16, 185, 129, 0.14) !important;
-  color: #047857 !important;
-  border: 1px solid rgba(16, 185, 129, 0.35) !important;
+  border-radius: 6px !important;
+  background: rgba(22, 163, 74, 0.09) !important;
+  color: #15803d !important;
+  border: 0 !important;
   font-size: 11px !important;
-  margin-right: auto !important;
+  font-weight: 500 !important;
+  margin-right: 0 !important;
 }
 
 .cp-segmented {
   display: inline-flex !important;
   align-items: center !important;
   padding: 2px !important;
-  border-radius: 999px !important;
-  border: 1px solid rgba(128, 128, 128, 0.28) !important;
-  background: rgba(255, 255, 255, 0.92) !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+  border-radius: 7px !important;
+  border: 0 !important;
+  background: rgba(0, 0, 0, 0.045) !important;
+  box-shadow: none !important;
 }
 
 .cp-segmented button,
@@ -113,32 +130,35 @@
   justify-content: center !important;
   border: 0 !important;
   background: transparent !important;
-  color: #52525b !important;
-  font: 500 11.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
-  height: 20px !important;
+  color: #78716c !important;
+  font: 500 11px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
+  height: 19px !important;
   padding: 0 7px !important;
-  border-radius: 999px !important;
+  border-radius: 5px !important;
   cursor: pointer !important;
-  transition: background 120ms ease, color 120ms ease !important;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease !important;
 }
 
 .cp-segmented button:hover,
 .cp-retranslate-btn:hover {
-  color: #18181b !important;
-  background: rgba(0, 0, 0, 0.06) !important;
+  color: #1c1917 !important;
+  background: rgba(0, 0, 0, 0.05) !important;
 }
 
 .cp-segmented button[data-active="true"] {
-  background: #18181b !important;
-  color: #ffffff !important;
+  background: #ffffff !important;
+  color: #1c1917 !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.09), 0 0 0 0.5px rgba(0, 0, 0, 0.06) !important;
 }
 
 .cp-retranslate-btn {
-  width: 24px !important;
-  height: 24px !important;
+  width: 22px !important;
+  height: 22px !important;
   padding: 0 !important;
-  border: 1px solid rgba(128, 128, 128, 0.26) !important;
-  background: rgba(255, 255, 255, 0.9) !important;
+  border: 0 !important;
+  background: transparent !important;
+  font-size: 12px !important;
 }
 
 .cp-retranslate-btn[data-loading="true"] {
@@ -164,9 +184,9 @@
   margin: 6px 0 2px !important;
   padding: 4px 10px !important;
   border-radius: 999px !important;
-  border: 1px solid rgba(56, 189, 248, 0.35) !important;
-  background: rgba(56, 189, 248, 0.09) !important;
-  color: #0369a1 !important;
+  border: 0 !important;
+  background: rgba(0, 0, 0, 0.045) !important;
+  color: #57534e !important;
   font: 500 11.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif !important;
   max-width: 100% !important;
 }
@@ -209,9 +229,9 @@
   display: block;
   margin-top: 6px;
   margin-bottom: 4px;
-  padding: 6px 10px;
-  border-left: 2.5px solid rgba(56, 189, 248, 0.55);
-  background: rgba(56, 189, 248, 0.06);
+  padding: 5px 10px;
+  border-left: 2px solid rgba(120, 113, 108, 0.35);
+  background: rgba(0, 0, 0, 0.025);
   border-radius: 0 6px 6px 0;
 }
 
@@ -392,13 +412,17 @@
 
 @media (prefers-color-scheme: dark) {
   .cp-badge-pure {
-    background: rgba(16, 185, 129, 0.18) !important;
-    color: #6ee7b7 !important;
-    border-color: rgba(52, 211, 153, 0.4) !important;
+    background: rgba(34, 197, 94, 0.14) !important;
+    color: #86efac !important;
+    border: 0 !important;
   }
 
-  .cp-segmented,
-  .cp-retranslate-btn,
+  .cp-segmented {
+    background: rgba(255, 255, 255, 0.07) !important;
+    border: 0 !important;
+    color: #a8a29e !important;
+  }
+
   .cp-floating-pill {
     background: rgba(30, 30, 34, 0.94) !important;
     border-color: rgba(255, 255, 255, 0.14) !important;
@@ -407,25 +431,26 @@
 
   .cp-segmented button,
   .cp-retranslate-btn {
-    color: #a1a1aa !important;
+    color: #a8a29e !important;
   }
 
   .cp-segmented button:hover,
   .cp-retranslate-btn:hover,
   .cp-pill-gear:hover {
-    color: #ffffff !important;
-    background: rgba(255, 255, 255, 0.1) !important;
+    color: #fafaf9 !important;
+    background: rgba(255, 255, 255, 0.08) !important;
   }
 
   .cp-segmented button[data-active="true"] {
-    background: #f4f4f5 !important;
-    color: #18181b !important;
+    background: rgba(255, 255, 255, 0.16) !important;
+    color: #fafaf9 !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25) !important;
   }
 
   .cp-msg-loading {
-    background: rgba(56, 189, 248, 0.16) !important;
-    border-color: rgba(56, 189, 248, 0.42) !important;
-    color: #7dd3fc !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 0 !important;
+    color: #d6d3d1 !important;
   }
 
   .cp-msg-loading[data-kind="error"] {

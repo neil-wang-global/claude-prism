@@ -655,6 +655,21 @@
     }
   }
 
+  function resolveUserBubbleBox(surface) {
+    let curr = surface;
+    for (let depth = 0; depth < 4 && curr && curr !== document.body && curr !== document.documentElement; depth++) {
+      if (globalThis.getComputedStyle) {
+        const cs = globalThis.getComputedStyle(curr);
+        const bg = cs.backgroundColor || '';
+        const hasBg = bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)';
+        const radius = parseFloat(cs.borderTopLeftRadius || cs.borderRadius || '0') || 0;
+        if (hasBg && radius >= 8) return curr;
+      }
+      curr = curr.parentElement;
+    }
+    return surface;
+  }
+
   function createMessageToolbar(surface, role, state, hasPureBadge) {
     let toolbar = state.toolbar;
     if (toolbar && toolbar.isConnected) {
@@ -664,6 +679,7 @@
     toolbar = document.createElement('div');
     toolbar.className = 'cp-msg-toolbar';
     toolbar.setAttribute('data-cp-owned', 'toolbar');
+    toolbar.setAttribute('data-cp-toolbar-role', role);
 
     if (role === 'user' && hasPureBadge) {
       const badge = document.createElement('span');
@@ -709,7 +725,19 @@
     });
     toolbar.appendChild(retryBtn);
 
-    surface.insertBefore(toolbar, surface.firstChild);
+    if (role === 'user') {
+      const bubbleBox = resolveUserBubbleBox(surface);
+      const parent = bubbleBox.parentElement;
+      if (parent && globalThis.getComputedStyle) {
+        const pcs = globalThis.getComputedStyle(parent);
+        if (pcs.display.includes('flex') && pcs.flexDirection.startsWith('row')) {
+          parent.style.flexWrap = 'wrap';
+        }
+      }
+      bubbleBox.after(toolbar);
+    } else {
+      surface.insertBefore(toolbar, surface.firstChild);
+    }
     state.toolbar = toolbar;
     updateToolbarState(toolbar, state.mode, hasPureBadge);
     return toolbar;
@@ -735,6 +763,7 @@
       });
       state.pairs = [];
     }
+    state?.toolbar?.remove();
     surface.querySelectorAll('[data-cp-owned="toolbar"]').forEach(el => el.remove());
     surface.removeAttribute('data-cp-mode');
     surface.removeAttribute('data-cp-leaf');

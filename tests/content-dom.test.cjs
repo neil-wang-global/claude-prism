@@ -228,10 +228,14 @@ test('inline edit message offers Chinese restore button and gates Save & submit'
   assert.equal(savedText, 'Updated English prompt!');
 });
 
-test('handles leaf user bubble inside surface with compact badge and mode switching', async () => {
+test('places user toolbar neatly outside rounded bubble and supports mode switching', async () => {
   const { window, document } = loadExtensionDom(`
     <body>
-      <div data-testid="user-message">Hahahaha, hello!</div>
+      <div class="bubble-row">
+        <div class="grey-bubble" style="background-color: rgb(240, 238, 230); border-radius: 16px;">
+          <div data-testid="user-message">Hahahaha, hello!</div>
+        </div>
+      </div>
     </body>
   `, msg => {
     if (msg.type === 'CP_GET_ORIGINAL') return { ok: true, original: '哈哈哈哈，你好！' };
@@ -239,20 +243,24 @@ test('handles leaf user bubble inside surface with compact badge and mode switch
   });
 
   const userEl = document.querySelector('[data-testid="user-message"]');
+  const bubble = document.querySelector('.grey-bubble');
   await window.__claudePrismDebug.translateSurface(userEl, 'user', true);
 
   assert.equal(userEl.getAttribute('data-cp-leaf'), '1');
   assert.equal(userEl.getAttribute('data-cp-role'), 'user');
   assert.equal(userEl.getAttribute('data-cp-mode'), 'zh');
-  assert.ok(userEl.querySelector(':scope > [data-cp-owned="toolbar"]'));
-  assert.equal(userEl.querySelector('.cp-badge-pure').textContent, '✓ 纯英文');
+  assert.equal(userEl.querySelector('[data-cp-owned="toolbar"]'), null);
+  const toolbar = bubble.nextElementSibling;
+  assert.ok(toolbar && toolbar.getAttribute('data-cp-owned') === 'toolbar');
+  assert.equal(toolbar.getAttribute('data-cp-toolbar-role'), 'user');
+  assert.equal(toolbar.querySelector('.cp-badge-pure').textContent, '✓ 纯英文');
   const prose = userEl.querySelector(':scope > [data-cp-owned="prose"]');
   assert.ok(prose);
   assert.equal(prose.textContent, '哈哈哈哈，你好！');
 
-  userEl.querySelector('[data-mode="bilingual"]').click();
+  toolbar.querySelector('[data-mode="bilingual"]').click();
   assert.equal(userEl.getAttribute('data-cp-mode'), 'bilingual');
-  userEl.querySelector('[data-mode="en"]').click();
+  toolbar.querySelector('[data-mode="en"]').click();
   assert.equal(userEl.getAttribute('data-cp-mode'), 'en');
 });
 
