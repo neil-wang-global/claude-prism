@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import shutil
 import sys
 import zipfile
 
@@ -50,6 +51,9 @@ def main():
                 arc = os.path.relpath(full, EXT_DIR)
                 zf.write(full, arc)
     print(f"Packaged {out_zip} ({os.path.getsize(out_zip)} bytes)")
+    latest_zip = os.path.join(DIST_DIR, "claude-prism.zip")
+    shutil.copyfile(out_zip, latest_zip)
+    print(f"Copied latest alias {latest_zip} ({os.path.getsize(latest_zip)} bytes)")
 
 
 if __name__ == "__main__":
