@@ -354,3 +354,36 @@ test('recognizes .standard-markdown inside assistant wrapper with action bar SVG
   assert.equal(md.querySelector('[data-cp-owned="prose"]').textContent, '哈哈哈，你好，Neil！你看起来心情不错。');
   assert.ok(document.querySelector('button[aria-label="Copy"]'));
 });
+
+test('ignores .sr-only accessibility nodes and prevents duplicate prose under concurrent calls', async () => {
+  const { window, document } = loadExtensionDom(`
+    <body>
+      <div data-testid="assistant-message">
+        <span class="sr-only">Claude replied: Glad it is useful.</span>
+        <div class="standard-markdown">
+          <p class="font-claude-response-body">Glad it is useful. Start with the ID mapping.</p>
+        </div>
+        <div class="actions"><button type="button" aria-label="Copy"><svg></svg></button></div>
+      </div>
+    </body>
+  `, msg => {
+    if (msg.type === 'CP_TRANSLATE_BATCH') {
+      return new Promise(res => setTimeout(() => res({
+        ok: true,
+        texts: msg.texts.map(() => '很高兴它有用。从 ID 映射开始。')
+      }), 20));
+    }
+    return { ok: true };
+  });
+
+  const md = document.querySelector('.standard-markdown');
+  await Promise.all([
+    window.__claudePrismDebug.translateSurface(md, 'assistant', true),
+    window.__claudePrismDebug.translateSurface(md, 'assistant', true)
+  ]);
+
+  const proseNodes = document.querySelectorAll('[data-cp-owned="prose"]');
+  assert.equal(proseNodes.length, 1);
+  assert.equal(proseNodes[0].textContent, '很高兴它有用。从 ID 映射开始。');
+  assert.ok(!document.body.textContent.includes('克劳德回答'));
+});

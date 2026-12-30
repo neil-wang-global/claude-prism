@@ -6,7 +6,8 @@
 
   const CJK = globalThis.ClaudePrismCJK;
   const SETTINGS_KEY = 'cpSettings';
-  const ASSISTANT_SEL = '[data-testid="assistant-message"], [data-message-author-role="assistant"], [data-message-role="assistant"], .font-claude-response, .font-claude-message, [class*="font-claude-response"], .standard-markdown, .progressive-markdown';
+  const ASSISTANT_SEL = '[data-testid="assistant-message"], [data-message-author-role="assistant"], [data-message-role="assistant"], .font-claude-response, .font-claude-message, .standard-markdown, .progressive-markdown';
+  const HIDDEN_PROSE_SEL = '.sr-only, .visually-hidden, [aria-hidden="true"], [hidden]';
   const USER_SEL = '[data-testid="user-message"], [data-message-author-role="user"], [data-message-role="user"], .font-user-message';
   const INTERACTIVE_SEL = 'pre, button, [role="button"], input, textarea, select, iframe, img, video, audio, svg, [data-testid*="tool"], [data-testid*="artifact"]';
   const REPLY_BTN_RE = /\b(reply|quote)\b|回复|引用/i;
@@ -53,8 +54,42 @@
   const settleTimers = new WeakMap();
   const loadingNodes = new WeakMap();
   const composerLoadingNodes = new WeakMap();
+  const surfaceRunIds = new WeakMap();
   const observedQuotes = new WeakSet();
   const attachedEditRestore = new WeakSet();
+
+  function syncFirewallFlag() {
+    if (document.documentElement) {
+      document.documentElement.setAttribute('data-cp-firewall', settings.enabled && settings.inputEnabled ? '1' : '0');
+    }
+  }
+  syncFirewallFlag();
+
+  globalThis.addEventListener('message', event => {
+    if (event.source && event.source !== globalThis) return;
+    const data = event.data;
+    if (!data || !data.__cpBridge) return;
+    if (data.__cpBridge === 'CP_FIREWALL_TRIGGERED') {
+      const msg = data.reason === 'translated'
+        ? `🛡 兜底防火墙已拦截并紧急译为纯英文（${data.count || 1} 处）`
+        : `🛡 兜底防火墙已剥离残留中文或中文标点（${data.count || 1} 处）`;
+      showToast(msg, 'info', 4000);
+      return;
+    }
+    if (data.__cpBridge === 'CP_EMERGENCY_REQ' && data.reqId && Array.isArray(data.texts)) {
+      void (async () => {
+        const out = [];
+        for (const text of data.texts) {
+          const res = await sendMessage({ type: 'CP_TRANSLATE_INPUT', text });
+          out.push(res?.ok && typeof res.text === 'string' ? res.text : '');
+        }
+        try {
+          globalThis.postMessage({ __cpBridge: 'CP_EMERGENCY_RES', reqId: data.reqId, texts: out }, globalThis.location?.origin || '*');
+        } catch {
+        }
+      })();
+    }
+  });
 
   function nodeElement(target) {
     return target && target.nodeType === 3 ? target.parentElement : target;
@@ -604,11 +639,27 @@
   }, true);
 
   // ---- Non-destructive twin prose rendering ----
+  function collectAssistantSurfaces() {
+    const all = Array.from(document.querySelectorAll(ASSISTANT_SEL)).filter(el => {
+      if (el.closest('[data-cp-owned], [data-chat-input-container="true"], form, fieldset, [data-testid*="tool"]')) return false;
+      if (el.closest(SIDEBAR_SEL)) return false;
+      if (el.closest(USER_SEL)) return false;
+      return true;
+    });
+    const refined = all.map(el => {
+      const inner = el.querySelector('.standard-markdown, .progressive-markdown, .font-claude-response');
+      return inner && !inner.closest('[data-cp-owned]') ? inner : el;
+    });
+    const unique = [...new Set(refined)];
+    return unique.filter(el => !unique.some(parent => parent !== el && parent.contains(el)));
+  }
+
   function isStreaming(surface) {
     if (surface.closest('[data-is-streaming="true"], [aria-busy="true"]')) return true;
     if (surface.querySelector('[data-is-streaming="true"], [aria-busy="true"]')) return true;
-    const assistants = Array.from(document.querySelectorAll(ASSISTANT_SEL)).filter(el => !el.closest('[data-cp-owned]'));
-    if (assistants.length && assistants[assistants.length - 1] === surface) {
+    const assistants = collectAssistantSurfaces();
+    const last = assistants.length ? assistants[assistants.length - 1] : null;
+    if (last && (last === surface || last.contains(surface) || surface.contains(last))) {
       return Array.from(document.querySelectorAll(STOP_SEL)).some(isVisible);
     }
     return false;
@@ -618,20 +669,26 @@
     const candidates = Array.from(surface.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th'))
       .filter(el => {
         if (el.closest('[data-cp-owned], pre')) return false;
+        if (el.matches(HIDDEN_PROSE_SEL) || el.closest(HIDDEN_PROSE_SEL)) return false;
         if (el.querySelector(INTERACTIVE_SEL)) return false;
+        const owner = el.closest('[data-cp-mode]');
+        if (owner && owner !== surface) return false;
         const text = (el.textContent || '').trim();
         return text.length > 0;
       });
 
     const topLevel = candidates.filter(el => !candidates.some(parent => parent !== el && parent.contains(el)));
     if (topLevel.length) return topLevel;
-    if (!surface.querySelector(INTERACTIVE_SEL) && (surface.textContent || '').trim()) return [surface];
+    if (!surface.matches(HIDDEN_PROSE_SEL) && !surface.closest(HIDDEN_PROSE_SEL) && !surface.querySelector(INTERACTIVE_SEL) && (surface.textContent || '').trim()) {
+      return [surface];
+    }
     return [];
   }
 
   function extractInlineParts(block) {
     const tokens = [];
     const clone = block.cloneNode(true);
+    clone.querySelectorAll(HIDDEN_PROSE_SEL).forEach(node => node.remove());
     clone.querySelectorAll('code, a, kbd, samp').forEach(node => {
       const id = tokens.push(node.cloneNode(true)) - 1;
       node.replaceWith(`⟦CP${id}⟧`);
@@ -764,7 +821,11 @@
       state.pairs = [];
     }
     state?.toolbar?.remove();
-    surface.querySelectorAll('[data-cp-owned="toolbar"]').forEach(el => el.remove());
+    surface.querySelectorAll('[data-cp-owned="prose"], [data-cp-owned="toolbar"]').forEach(el => el.remove());
+    surface.querySelectorAll('[data-cp-src]').forEach(el => {
+      el.removeAttribute('data-cp-src');
+      el.removeAttribute('data-cp-temp-reveal');
+    });
     surface.removeAttribute('data-cp-mode');
     surface.removeAttribute('data-cp-leaf');
     surface.removeAttribute('data-cp-role');
@@ -779,11 +840,12 @@
 
   function getSourceFingerprint(surface) {
     if (!surface) return '';
-    if (!surface.querySelector || !surface.querySelector('[data-cp-owned]')) {
+    if (!surface.querySelector || (!surface.querySelector('[data-cp-owned]') && !surface.querySelector(HIDDEN_PROSE_SEL))) {
       return (surface.textContent || '').replace(/\s+/g, ' ').trim();
     }
     const clone = surface.cloneNode(true);
     clone.querySelectorAll('[data-cp-owned]').forEach(el => el.remove());
+    clone.querySelectorAll(HIDDEN_PROSE_SEL).forEach(el => el.remove());
     return (clone.textContent || '').replace(/\s+/g, ' ').trim();
   }
 
@@ -809,6 +871,8 @@
     const blocks = extractPureProseBlocks(surface);
     if (!blocks.length) return;
 
+    const runId = (surfaceRunIds.get(surface) || 0) + 1;
+    surfaceRunIds.set(surface, runId);
     pendingMsgs.add(surface);
     let failed = false;
     let loadingDelayTimer = 0;
@@ -816,6 +880,7 @@
       let userOriginal = null;
       if (role === 'user') {
         const origRes = await sendMessage({ type: 'CP_GET_ORIGINAL', english: fingerprint });
+        if (surfaceRunIds.get(surface) !== runId) return;
         if (origRes?.ok && origRes.original) userOriginal = origRes.original;
       }
 
@@ -842,6 +907,7 @@
           texts: toTranslate.map(item => item.text)
         });
         clearTimeout(loadingDelayTimer);
+        if (surfaceRunIds.get(surface) !== runId) return;
         if (!res?.ok || !Array.isArray(res.texts)) {
           failed = true;
           setSurfaceLoading(surface, '翻译失败，点击重试', true, () => void translateSurface(surface, role, true));
@@ -853,7 +919,7 @@
         return;
       }
 
-      if (!surface.isConnected || (role === 'assistant' && isStreaming(surface))) return;
+      if (!surface.isConnected || surfaceRunIds.get(surface) !== runId || (role === 'assistant' && isStreaming(surface))) return;
       clearMessageTranslation(surface);
 
       const state = {
@@ -899,6 +965,9 @@
           surface.setAttribute('data-cp-leaf', '1');
           surface.appendChild(prose);
         } else {
+          while (src.nextElementSibling && src.nextElementSibling.getAttribute && src.nextElementSibling.getAttribute('data-cp-owned') === 'prose') {
+            src.nextElementSibling.remove();
+          }
           src.setAttribute('data-cp-src', '1');
           src.after(prose);
         }
@@ -1058,7 +1127,7 @@
 
     if (settings.outputEnabled) {
       collectSurfaces(USER_SEL, false).forEach(surface => scheduleSurface(surface, 'user'));
-      collectSurfaces(ASSISTANT_SEL, true).forEach(surface => scheduleSurface(surface, 'assistant'));
+      collectAssistantSurfaces().forEach(surface => scheduleSurface(surface, 'assistant'));
       void scanQuotePreviews();
     }
     void scanEditRestoreBanners();
@@ -1077,6 +1146,7 @@
     if (!raw || typeof raw !== 'object') return;
     const prevMode = settings.defaultViewMode;
     Object.assign(settings, raw);
+    syncFirewallFlag();
     if (prevMode !== settings.defaultViewMode) applyGlobalMode(settings.defaultViewMode);
     ensureFloatingPill();
     if (!settings.enabled || !settings.outputEnabled) {

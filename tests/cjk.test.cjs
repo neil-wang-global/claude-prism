@@ -84,3 +84,26 @@ test('splitSentences breaks both Chinese and English sentences cleanly', () => {
     ['第一句。', '第二句！', '第三句？']
   );
 });
+
+test('blocks and converts Chinese brackets including 「」 【】 『』 《》 ﹁﹂ ｢｣ and strips residual Han in forcePureAsciiEnglish', () => {
+  const brackets = ['「', '」', '【', '】', '『', '』', '《', '》', '﹁', '﹂', '｢', '｣', '“', '”', '——', '……'];
+  for (const ch of brackets) {
+    assert.equal(CJK.verifyPureEnglish(`Test ${ch}ok${ch}`).ok, false, `must block ${ch}`);
+    assert.equal(CJK.hasForbiddenOutbound(`Test ${ch}ok${ch}`), true, `must flag ${ch}`);
+  }
+  const normalized = CJK.sanitizeEnglishOutput('Check 「alpha」 and 【beta】 and 『gamma』 and ｢delta｣——done……');
+  assert.equal(CJK.verifyPureEnglish(normalized).ok, true);
+  assert.ok(normalized.includes('"alpha"'));
+  assert.ok(normalized.includes('[beta]'));
+  assert.ok(normalized.includes("'gamma'"));
+  assert.ok(normalized.includes('"delta"'));
+
+  const mixedForced = CJK.forcePureAsciiEnglish('Please check 「测试」 【item1】！');
+  assert.equal(CJK.verifyPureEnglish(mixedForced).ok, true);
+  assert.ok(mixedForced.includes('Please check'));
+  assert.ok(mixedForced.includes('[item1]!'));
+
+  const onlyChineseForced = CJK.forcePureAsciiEnglish('纯中文「没有任何英文」【！】');
+  assert.equal(CJK.verifyPureEnglish(onlyChineseForced).ok, true);
+  assert.equal(onlyChineseForced, CJK.FALLBACK_EMPTY_EN);
+});

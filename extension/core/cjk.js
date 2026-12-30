@@ -3,13 +3,15 @@
 
   const HAN_RE = /[\p{Script=Han}\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/u;
   const HAN_GLOBAL_RE = /[\p{Script=Han}\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/gu;
-  const STRICT_CJK_PUNCT_RE = /[\u3000-\u303F\uFE10-\uFE1F\uFE30-\uFE4F\uFF01-\uFF60\uFFE0-\uFFE6]/u;
-  const STRICT_CJK_PUNCT_GLOBAL_RE = /[\u3000-\u303F\uFE10-\uFE1F\uFE30-\uFE4F\uFF01-\uFF60\uFFE0-\uFFE6]/gu;
-  const TYPO_CJK_PUNCT_RE = /(?:——|……|[“”‘’·])/;
+  const STRICT_CJK_PUNCT_RE = /[\u2E80-\u2FDF\u3000-\u303F\u3100-\u312F\u31A0-\u31EF\u3200-\u33FF\uFE10-\uFE1F\uFE30-\uFE6F\uFF00-\uFFEF]/u;
+  const TYPO_CJK_PUNCT_RE = /(?:——|……|[“”‘’—―…⋯·・￥])/;
+  const FORBIDDEN_OUTBOUND_RE = /[\p{Script=Han}\u2E80-\u2FDF\u3000-\u303F\u3100-\u312F\u31A0-\u31EF\u3200-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE6F\uFF00-\uFFEF“”‘’—―…⋯·・￥]/u;
+  const FORBIDDEN_OUTBOUND_GLOBAL_RE = /[\p{Script=Han}\u2E80-\u2FDF\u3000-\u303F\u3100-\u312F\u31A0-\u31EF\u3200-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE6F\uFF00-\uFFEF“”‘’—―…⋯·・￥]/gu;
+  const FALLBACK_EMPTY_EN = '[Message intercepted by local English-only guard: non-English characters were stripped.]';
   const PLACEHOLDER_PREFIX = '⟦CP';
   const PLACEHOLDER_SUFFIX = '⟧';
   const PLACEHOLDER_RE = /⟦\s*CP(\d+)\s*⟧/g;
-  const PROTECTED_TOKEN_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|https?:\/\/[^\s<>)\]\u3000-\u303F\uFE10-\uFE1F\uFE30-\uFE4F\uFF01-\uFF60\uFFE0-\uFFE6“”‘’—…]+|\$\$[\s\S]*?\$\$|\$(?!\d[\d,]*(?:\.\d+)?(?:\s+[A-Za-z]{2,}|[),.;:]|$))[^$\n]+\$(?!\d))/g;
+  const PROTECTED_TOKEN_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|https?:\/\/[^\s<>)\]\u3000-\u303F\uFE10-\uFE1F\uFE30-\uFE6F\uFF00-\uFFEF“”‘’—―…⋯]+|\$\$[\s\S]*?\$\$|\$(?!\d[\d,]*(?:\.\d+)?(?:\s+[A-Za-z]{2,}|[),.;:]|$))[^$\n]+\$(?!\d))/g;
 
   const FULLWIDTH_PUNCT_MAP = {
     '\u3000': ' ',
@@ -42,8 +44,31 @@
     '〉': '>',
     '「': '"',
     '」': '"',
-    '『': '"',
-    '』': '"',
+    '﹁': '"',
+    '﹂': '"',
+    '｢': '"',
+    '｣': '"',
+    '『': "'",
+    '』': "'",
+    '﹃': "'",
+    '﹄': "'",
+    '︻': '[',
+    '︼': ']',
+    '﹇': '[',
+    '﹈': ']',
+    '︵': '(',
+    '︶': ')',
+    '︷': '{',
+    '︸': '}',
+    '︹': '[',
+    '︺': ']',
+    '︽': '"',
+    '︾': '"',
+    '︿': '<',
+    '﹀': '>',
+    '〝': '"',
+    '〞': '"',
+    '〟': '"',
     '“': '"',
     '”': '"',
     '‘': "'",
@@ -51,6 +76,9 @@
     '〜': '~',
     '～': '~',
     '·': '-',
+    '・': '-',
+    '―': ' - ',
+    '⋯': '...',
     '￥': 'CNY ',
     '＂': '"',
     '＇': "'",
@@ -70,7 +98,16 @@
     '＊': '*',
     '＾': '^',
     '＿': '_',
-    '．': '.'
+    '．': '.',
+    '｡': '. ',
+    '､': ', ',
+    '︐': ', ',
+    '︑': ', ',
+    '︒': '. ',
+    '︓': ': ',
+    '︔': '; ',
+    '︕': '! ',
+    '︖': '? '
   };
 
   function hasHan(text) {
@@ -79,6 +116,10 @@
 
   function hasCjkPunct(text) {
     return STRICT_CJK_PUNCT_RE.test(String(text || ''));
+  }
+
+  function hasForbiddenOutbound(text) {
+    return FORBIDDEN_OUTBOUND_RE.test(String(text || ''));
   }
 
   function needsInputTranslation(text) {
@@ -142,6 +183,19 @@
     });
   }
 
+  function mapSingleChar(ch, compact = false) {
+    if (Object.prototype.hasOwnProperty.call(FULLWIDTH_PUNCT_MAP, ch)) {
+      const mapped = FULLWIDTH_PUNCT_MAP[ch];
+      return compact ? mapped.trim() || ' ' : mapped;
+    }
+    const code = ch.charCodeAt(0);
+    if (code >= 0xFF01 && code <= 0xFF5E) {
+      return String.fromCharCode(code - 0xFEE0);
+    }
+    if (code === 0x3000) return ' ';
+    return '';
+  }
+
   function normalizePlainSegment(segment) {
     let out = segment
       .replace(/——/g, ' -- ')
@@ -150,17 +204,7 @@
       .replace(/…/g, '...')
       .replace(/．(?=\d)/g, '.');
 
-    out = out.replace(/[\u3000-\u303F\uFE10-\uFE1F\uFE30-\uFE4F\uFF01-\uFF60\uFFE0-\uFFE6“”‘’～〜·￥—…]/g, ch => {
-      if (Object.prototype.hasOwnProperty.call(FULLWIDTH_PUNCT_MAP, ch)) {
-        return FULLWIDTH_PUNCT_MAP[ch];
-      }
-      const code = ch.charCodeAt(0);
-      if (code >= 0xFF01 && code <= 0xFF5E) {
-        return String.fromCharCode(code - 0xFEE0);
-      }
-      if (code === 0x3000) return ' ';
-      return '';
-    });
+    out = out.replace(/[\u2E80-\u2FDF\u3000-\u303F\u3100-\u312F\u31A0-\u31EF\u3200-\u33FF\uFE10-\uFE1F\uFE30-\uFE6F\uFF00-\uFFEF“”‘’—―…⋯·・￥]/g, ch => mapSingleChar(ch, false));
 
     out = out
       .replace(/[ \t]+([,.;:!?])/g, '$1')
@@ -186,23 +230,7 @@
     const cleaned = parts.map((part, index) => {
       if (index % 2 === 1) {
         if (!hasCjkPunct(part) && !TYPO_CJK_PUNCT_RE.test(part)) return part;
-        return part.replace(/[\u3000-\u303F\uFE10-\uFE1F\uFE30-\uFE4F\uFF01-\uFF60\uFFE0-\uFFE6“”‘’]/g, ch => {
-          if (ch === '\u3000') return ' ';
-          if (ch === '，' || ch === '、') return ',';
-          if (ch === '。' || ch === '．') return '.';
-          if (ch === '！') return '!';
-          if (ch === '？') return '?';
-          if (ch === '；') return ';';
-          if (ch === '：') return ':';
-          if (ch === '（') return '(';
-          if (ch === '）') return ')';
-          if (ch === '【' || ch === '［') return '[';
-          if (ch === '】' || ch === '］') return ']';
-          if (ch === '“' || ch === '”' || ch === '「' || ch === '」' || ch === '『' || ch === '』' || ch === '《' || ch === '》') return '"';
-          if (ch === '‘' || ch === '’') return "'";
-          const code = ch.charCodeAt(0);
-          return code >= 0xFF01 && code <= 0xFF5E ? String.fromCharCode(code - 0xFEE0) : '';
-        });
+        return part.replace(/[\u2E80-\u2FDF\u3000-\u303F\u3100-\u312F\u31A0-\u31EF\u3200-\u33FF\uFE10-\uFE1F\uFE30-\uFE6F\uFF00-\uFFEF“”‘’—―…⋯·・￥]/g, ch => mapSingleChar(ch, true));
       }
       return normalizePlainSegment(part);
     });
@@ -215,15 +243,32 @@
   function verifyPureEnglish(text) {
     const input = String(text || '');
     const offenders = [];
-    const matches = [
-      ...(input.match(HAN_GLOBAL_RE) || []),
-      ...(input.match(STRICT_CJK_PUNCT_GLOBAL_RE) || [])
-    ];
+    const matches = input.match(FORBIDDEN_OUTBOUND_GLOBAL_RE) || [];
     for (const ch of matches) {
       if (!offenders.includes(ch)) offenders.push(ch);
       if (offenders.length >= 5) break;
     }
     return { ok: offenders.length === 0, offenders };
+  }
+
+  function forcePureAsciiEnglish(text) {
+    const original = String(text || '');
+    if (!original.trim()) return original;
+    let out = sanitizeEnglishOutput(original);
+    out = out
+      .replace(FORBIDDEN_OUTBOUND_GLOBAL_RE, ' ')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/[ \t]+([,.;:!?])/g, '$1')
+      .replace(/\([ \t]+/g, '(')
+      .replace(/[ \t]+\)/g, ')')
+      .replace(/\[[ \t]+/g, '[')
+      .replace(/[ \t]+\]/g, ']')
+      .replace(/^[ \t]+|[ \t]+$/gm, '')
+      .trim();
+    if (!/[A-Za-z0-9]/.test(out)) {
+      return FALLBACK_EMPTY_EN;
+    }
+    return out;
   }
 
   function splitSentences(text) {
@@ -242,18 +287,22 @@
   const api = {
     HAN_RE,
     STRICT_CJK_PUNCT_RE,
+    FORBIDDEN_OUTBOUND_RE,
+    FALLBACK_EMPTY_EN,
     PLACEHOLDER_PREFIX,
     PLACEHOLDER_SUFFIX,
     PLACEHOLDER_RE,
     PROTECTED_TOKEN_RE,
     hasHan,
     hasCjkPunct,
+    hasForbiddenOutbound,
     needsInputTranslation,
     needsOutputTranslation,
     protectForTranslation,
     restorePlaceholders,
     sanitizeEnglishOutput,
     verifyPureEnglish,
+    forcePureAsciiEnglish,
     splitSentences
   };
 
